@@ -1,3 +1,4 @@
+import { boundedInteger } from '@/lib/request-limits'
 /** GET /api/activity/feed — social feed for the current user */
 
 import { NextRequest, NextResponse } from 'next/server'
@@ -9,7 +10,7 @@ export async function GET(req: NextRequest) {
   if (!token?.id) return NextResponse.json({ feed: [] })
 
   const url   = req.nextUrl
-  const limit = Math.min(100, parseInt(url.searchParams.get('limit') ?? '40', 10))
+  const limit = boundedInteger(url.searchParams.get('limit'), 40, 100)
 
   const feed = await getFriendsFeed(token.id as string, limit)
   return NextResponse.json({ feed })

@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { hasProAccess } from '@/lib/pro-access'
+import { aiConfigured, DEFAULT_AI_MODEL, requestOpenAI } from '@/lib/openai-responses'
 import { enforceRateLimit } from '@/lib/rate-limit'
 
 export const runtime = 'nodejs'
@@ -21,15 +22,6 @@ interface ConciergeBody {
     energy?: string
     watchProgress?: number
   }
-}
-
-interface OpenAIResponse {
-  output?: Array<{
-    content?: Array<{
-      type?: string
-      text?: string
-    }>
-  }>
 }
 
 const SYSTEM_INSTRUCTIONS = `You are Lumi, the NoSpoilers Pro cinema companion.
@@ -59,15 +51,6 @@ function sanitizeMessages(messages: unknown): IncomingMessage[] | null {
   return sanitized.slice(-12)
 }
 
-function extractOutputText(response: OpenAIResponse): string {
-  return response.output
-    ?.flatMap(item => item.content ?? [])
-    .filter(content => content.type === 'output_text' && typeof content.text === 'string')
-    .map(content => content.text?.trim())
-    .filter((content): content is string => Boolean(content))
-    .join('\n') ?? ''
-}
-
 export async function GET() {
   const session = await getServerSession(authOptions)
   if (!session?.user?.email || !hasProAccess(session.user.email)) {
@@ -79,8 +62,8 @@ export async function GET() {
 
   return NextResponse.json(
     {
-      configured: Boolean(process.env.OPENAI_API_KEY),
-      model: 'gpt-4o-mini',
+      configured: aiConfigured(),
+      model: DEFAULT_AI_MODEL,
     },
     { headers: { 'Cache-Control': 'no-store' } },
   )
@@ -113,13 +96,12 @@ export async function POST(request: Request) {
     return NextResponse.json({ message: 'Invalid JSON body.' }, { status: 400 })
   }
 
-  const messages = sanitizeMessages(body.messages)
+  const messages = sanitizeMessages(body?.messages)
   if (!messages) {
     return NextResponse.json({ message: 'Provide between 1 and 20 valid messages.' }, { status: 400 })
   }
 
-  const apiKey = process.env.OPENAI_API_KEY
-  if (!apiKey) {
+  if (!aiConfigured()) {
     return NextResponse.json(
       {
         code: 'AI_NOT_CONFIGURED',
@@ -140,50 +122,20 @@ export async function POST(request: Request) {
     safeProgress !== undefined ? `Current story-progress boundary: ${safeProgress}%` : null,
   ].filter(Boolean).join('. ')
 
-  try {
-    const response = await fetch('https://api.openai.com/v1/responses', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        model: 'gpt-4o-mini',
-        instructions: `${SYSTEM_INSTRUCTIONS}${contextLine ? `\n\nCurrent non-plot context: ${contextLine}.` : ''}`,
-        input: messages,
-        max_output_tokens: 320,
-        store: false,
-      }),
-      signal: AbortSignal.timeout(20_000),
-    })
-
-    if (!response.ok) {
-      const requestId = response.headers.get('x-request-id')
-      console.error('[pro/concierge] OpenAI request failed', response.status, requestId)
-      return NextResponse.json(
-        { message: 'Lumi is temporarily unavailable. Please try again.' },
-        { status: 502, headers: { 'Cache-Control': 'no-store' } },
-      )
-    }
-
-    const result = await response.json() as OpenAIResponse
-    const message = extractOutputText(result)
-    if (!message) {
-      return NextResponse.json(
-        { message: 'Lumi returned an empty response. Please try again.' },
-        { status: 502, headers: { 'Cache-Control': 'no-store' } },
-      )
-    }
-
-    return NextResponse.json(
-      { message, model: 'gpt-4o-mini' },
-      { headers: { 'Cache-Control': 'private, no-store' } },
-    )
-  } catch (error) {
-    console.error('[pro/concierge]', error)
+  const result = await requestOpenAI('concierge', {
+    model: DEFAULT_AI_MODEL,
+    instructions: `${SYSTEM_INSTRUCTIONS}${contextLine ? `\n\nCurrent non-plot context: ${contextLine}.` : ''}`,
+    input: messages,
+    max_output_tokens: 320,
+  }, 20_000)
+  if (!result) {
     return NextResponse.json(
       { message: 'Lumi is temporarily unavailable. Please try again.' },
-      { status: 502, headers: { 'Cache-Control': 'no-store' } },
+      { status: 503, headers: { 'Cache-Control': 'no-store' } },
     )
   }
+  return NextResponse.json(
+    { message: result.text, model: DEFAULT_AI_MODEL },
+    { headers: { 'Cache-Control': 'private, no-store' } },
+  )
 }

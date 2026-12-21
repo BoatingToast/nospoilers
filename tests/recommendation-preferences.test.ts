@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 // Node's strip-types runner requires the extension at runtime.
 // @ts-expect-error explicit TypeScript extension is intentional for node:test
-import { buildRecommendationPreferenceProfile, isCandidateAllowed, preferenceScoreAdjustment, type PreferenceCandidate, type TastePreferenceValues } from '../lib/recommendation-preferences.ts'
+import { parseRecommendationMood, buildRecommendationPreferenceProfile, isCandidateAllowed, preferenceScoreAdjustment, type PreferenceCandidate, type TastePreferenceValues } from '../lib/recommendation-preferences.ts'
 
 function values(overrides: Partial<TastePreferenceValues> = {}): TastePreferenceValues {
   return {
@@ -97,4 +97,10 @@ test('runtime preference and tonight mood rerank otherwise equal candidates', ()
     preferenceScoreAdjustment(shortMovie, shortProfile, { mood: shortMood }) >
     preferenceScoreAdjustment(longMovie, shortProfile, { mood: shortMood }),
   )
+})
+
+test('missing or blank mood parameters are neutral and explicit values are bounded', () => {
+  assert.deepEqual(parseRecommendationMood(new URLSearchParams()), { intensity: 5, runtime: 5, adventure: 5 })
+  assert.deepEqual(parseRecommendationMood(new URLSearchParams('runtime=&intensity=9&adventure=3')), { intensity: 9, runtime: 5, adventure: 3 })
+  assert.deepEqual(parseRecommendationMood(new URLSearchParams('runtime=99&intensity=abc&adventure=-1')), { intensity: 5, runtime: 10, adventure: 1 })
 })

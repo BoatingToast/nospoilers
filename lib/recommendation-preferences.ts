@@ -249,7 +249,9 @@ export function preferenceScoreAdjustment(
 
 export function parseRecommendationMood(params: URLSearchParams): RecommendationMood {
   const read = (key: string) => {
-    const value = Number(params.get(key))
+    const raw = params.get(key)
+    if (raw === null || !raw.trim()) return 5
+    const value = Number(raw)
     return Number.isInteger(value) ? clamp(value, 1, 10) : 5
   }
   return { intensity: read('intensity'), runtime: read('runtime'), adventure: read('adventure') }

@@ -1,3 +1,4 @@
+import { boundedInteger } from '@/lib/request-limits'
 /**
  * GET  /api/notifications        — list notifications (30 most recent)
  * PATCH /api/notifications        — mark all as read
@@ -14,7 +15,7 @@ export async function GET(req: NextRequest) {
 
   const myId   = token.id as string
   const url    = req.nextUrl
-  const limit  = Math.min(50, parseInt(url.searchParams.get('limit') ?? '30', 10))
+  const limit  = boundedInteger(url.searchParams.get('limit'), 30, 50)
 
   const [notifications, unreadCount] = await Promise.all([
     getNotifications(myId, limit),

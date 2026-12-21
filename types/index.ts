@@ -795,6 +795,8 @@ declare module 'next-auth' {
   interface User {
     id:    string
     image: string | null
+    onboardingCompleted?: boolean
+    isAdmin?: boolean
   }
 }
 

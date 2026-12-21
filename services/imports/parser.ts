@@ -172,10 +172,24 @@ async function csvInputsFromFile(buffer: Buffer, fileName: string): Promise<CsvI
   let totalBytes = 0
   const inputs: CsvInput[] = []
   for (const entry of entries) {
-    const bytes = await entry.async('uint8array')
-    totalBytes += bytes.byteLength
-    if (totalBytes > MAX_UNCOMPRESSED_BYTES) throw new Error('The uncompressed CSV data is too large (25 MB maximum).')
-    inputs.push({ name: entry.name, text: new TextDecoder().decode(bytes) })
+    // Count inflated bytes as they arrive so an oversized compressed archive
+    // cannot allocate its entire uncompressed contents before rejection.
+    const chunks: Buffer[] = []
+    await new Promise<void>((resolve, reject) => {
+      const stream = entry.nodeStream('nodebuffer')
+      const onData = (chunk: Buffer) => {
+        totalBytes += chunk.byteLength
+        if (totalBytes > MAX_UNCOMPRESSED_BYTES) {
+          stream.pause()
+          stream.removeListener('data', onData)
+          reject(new Error('The uncompressed CSV data is too large (25 MB maximum).'))
+          return
+        }
+        chunks.push(chunk)
+      }
+      stream.on('data', onData).once('error', reject).once('end', resolve)
+    })
+    inputs.push({ name: entry.name, text: Buffer.concat(chunks).toString('utf8') })
   }
   return inputs
 }

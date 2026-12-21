@@ -194,7 +194,19 @@ function scoreCandidate(
  * Generates and stores up to 30 recommendations for a user.
  * Refreshes current recommendations while preserving rows that carry feedback.
  */
-export async function generateRecommendations(userId: string): Promise<void> {
+const activeGenerations = new Map<string, Promise<number>>()
+
+export function generateRecommendations(userId: string): Promise<number> {
+  const active = activeGenerations.get(userId)
+  if (active) return active
+  const generation = buildRecommendations(userId).finally(() => {
+    if (activeGenerations.get(userId) === generation) activeGenerations.delete(userId)
+  })
+  activeGenerations.set(userId, generation)
+  return generation
+}
+
+async function buildRecommendations(userId: string): Promise<number> {
   const user = await prisma.user.findUnique({
     where: { id: userId },
     select: {
@@ -204,7 +216,7 @@ export async function generateRecommendations(userId: string): Promise<void> {
     },
   })
 
-  if (!user?.tasteProfile || !user.preferences || user.onboardingMovies.length === 0) return
+  if (!user?.tasteProfile || !user.preferences || user.onboardingMovies.length === 0) return 0
 
   const dna: DNAScores = {
     suspenseScore:        user.tasteProfile.suspenseScore,
@@ -221,10 +233,12 @@ export async function generateRecommendations(userId: string): Promise<void> {
 
   // Fetch TMDb recommendations + rating signals in parallel
   const [allCandidateArrays, ratingSignals, preferenceProfile] = await Promise.all([
-    Promise.allSettled(user.onboardingMovies.map(m => getMovieRecommendations(m.tmdbId))),
+    Promise.allSettled(user.onboardingMovies.slice(0, 10).map(m => getMovieRecommendations(m.tmdbId))),
     getRatingSignalsForUser(userId),
     getRecommendationPreferenceProfile(userId),
   ])
+
+  if (allCandidateArrays.every(result => result.status === 'rejected')) throw new Error('Recommendation catalog unavailable')
 
   // Merge + deduplicate candidates
   const seen   = new Set<number>()
@@ -258,7 +272,7 @@ export async function generateRecommendations(userId: string): Promise<void> {
     .sort((a, b) => b.score - a.score)
     .slice(0, 30)
 
-  if (scored.length === 0) return
+  if (scored.length === 0) return 0
 
   // Upsert the fresh set and only remove stale rows that have no feedback.
   // RecommendationFeedback belongs to a Recommendation row, so deleting every
@@ -292,6 +306,7 @@ export async function generateRecommendations(userId: string): Promise<void> {
       },
     }),
   ])
+  return scored.length
 }
 
 /**
@@ -303,27 +318,24 @@ export async function getRecommendations(
   page = 1,
   limit = 10
 ): Promise<{ items: import('@/types').RecommendationItem[]; hasMore: boolean; total: number }> {
-  const count = await prisma.recommendation.count({ where: { userId } })
-
-  if (count === 0) {
-    await generateRecommendations(userId)
-  }
-
-  const items = await prisma.recommendation.findMany({
-    where:   { userId },
-    orderBy: { matchScore: 'desc' },
-    skip:    (page - 1) * limit,
-    take:    limit,
+  const where = { userId }
+  const readPage = () => prisma.recommendation.findMany({
+    where,
+    orderBy: [{ matchScore: 'desc' }, { id: 'desc' }],
+    skip: (page - 1) * limit,
+    take: limit,
     select: {
       id: true, tmdbId: true, title: true, posterPath: true,
       releaseDate: true, matchScore: true, explanation: true,
+      feedback: { select: { feedback: true } },
     },
   })
-
-  const total = await prisma.recommendation.count({ where: { userId } })
-
+  let [items, total] = await Promise.all([readPage(), prisma.recommendation.count({ where })])
+  if (total === 0 && await generateRecommendations(userId) > 0) {
+    [items, total] = await Promise.all([readPage(), prisma.recommendation.count({ where })])
+  }
   return {
-    items,
+    items: items.map(({ feedback, ...item }) => ({ ...item, feedback: feedback?.feedback ?? null })),
     hasMore: page * limit < total,
     total,
   }

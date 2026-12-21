@@ -1,3 +1,4 @@
+import { aiConfigured, DEFAULT_AI_MODEL, requestOpenAI } from '@/lib/openai-responses'
 import { FACET_IDS, type PreferenceExtraction } from '@/lib/taste/engine'
 import {
   FACET_COPY,
@@ -21,7 +22,7 @@ import {
  * Uses the same provider, key and model as Lumi (app/api/pro/concierge).
  */
 
-const MODEL = 'gpt-4o-mini'
+const MODEL = DEFAULT_AI_MODEL
 
 export type WordingSource = 'live' | 'fixture'
 
@@ -38,47 +39,15 @@ const FACET_GLOSSARY = FACET_IDS
   .map(facet => `${facet}: ${FACET_COPY[facet].option.toLowerCase()}`)
   .join('\n')
 
-export function tasteAiConfigured(): boolean {
-  return Boolean(process.env.OPENAI_API_KEY)
-}
-
-interface ResponsesPayload {
-  output?: Array<{ content?: Array<{ type?: string; text?: string }> }>
-}
+export const tasteAiConfigured = aiConfigured
 
 async function callModel(input: string, name: string, schema: Record<string, unknown>): Promise<unknown | null> {
-  const apiKey = process.env.OPENAI_API_KEY
-  if (!apiKey) return null
-
-  try {
-    const response = await fetch('https://api.openai.com/v1/responses', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model: MODEL,
-        instructions: RULES,
-        input,
-        max_output_tokens: 400,
-        store: false,
-        text: { format: { type: 'json_schema', name, strict: true, schema } },
-      }),
-      signal: AbortSignal.timeout(12_000),
-    })
-    if (!response.ok) {
-      console.error('[taste-llm] request failed', response.status, response.headers.get('x-request-id'))
-      return null
-    }
-    const payload = await response.json() as ResponsesPayload
-    const text = payload.output
-      ?.flatMap(item => item.content ?? [])
-      .filter(content => content.type === 'output_text' && typeof content.text === 'string')
-      .map(content => content.text)
-      .join('') ?? ''
-    return text ? JSON.parse(text) : null
-  } catch (error) {
-    console.error('[taste-llm]', error)
-    return null
-  }
+  const result = await requestOpenAI(name, {
+    model: MODEL, instructions: RULES, input, max_output_tokens: 400,
+    text: { format: { type: 'json_schema', name, strict: true, schema } },
+  }, 12_000)
+  if (!result) return null
+  try { return JSON.parse(result.text) } catch { return null }
 }
 
 export async function wordQuestion(spec: QuestionSpec): Promise<{ worded: WordedQuestion; source: WordingSource }> {

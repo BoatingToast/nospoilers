@@ -11,10 +11,20 @@ const nextConfig: NextConfig = {
       '/collections/:id/analytics', '/theater/new', '/theater/preview', '/theater/:id',
     ]
     const isPreview = process.env.VERCEL_ENV && process.env.VERCEL_ENV !== 'production'
-    return (isPreview ? ['/:path*'] : privatePages).map(source => ({
-      source,
-      headers: [{ key: 'X-Robots-Tag', value: 'noindex, follow' }],
-    }))
+    return [
+      {
+        source: '/:path*',
+        headers: [
+          { key: 'X-Content-Type-Options', value: 'nosniff' },
+          { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+          { key: 'X-Frame-Options', value: 'SAMEORIGIN' },
+        ],
+      },
+      ...(isPreview ? ['/:path*'] : privatePages).map(source => ({
+        source,
+        headers: [{ key: 'X-Robots-Tag', value: 'noindex, follow' }],
+      })),
+    ]
   },
   images: {
     // Bypass Vercel's image optimizer (Hobby plan: 1,000 optimizations/month).

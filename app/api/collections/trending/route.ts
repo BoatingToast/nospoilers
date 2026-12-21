@@ -1,3 +1,4 @@
+import { boundedInteger } from '@/lib/request-limits'
 import { NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
@@ -7,7 +8,7 @@ import { getTrendingCollections } from '@/services/collection-community'
 export async function GET(req: Request) {
   const session = await getServerSession(authOptions)
   const { searchParams } = new URL(req.url)
-  const limit = Math.min(parseInt(searchParams.get('limit') ?? '24', 10), 48)
+  const limit = boundedInteger(searchParams.get('limit'), 24, 48)
 
   try {
     const collections = await getTrendingCollections(session?.user?.id, limit)

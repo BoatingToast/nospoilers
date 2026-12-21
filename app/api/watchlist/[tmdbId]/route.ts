@@ -11,8 +11,8 @@ export async function GET(
   if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
   const { tmdbId: raw } = await params
-  const tmdbId = parseInt(raw, 10)
-  if (isNaN(tmdbId)) return NextResponse.json({ error: 'Invalid id' }, { status: 400 })
+  const tmdbId = Number(raw)
+  if (!Number.isInteger(tmdbId) || tmdbId <= 0 || tmdbId > 2147483647) return NextResponse.json({ error: 'Invalid id' }, { status: 400 })
 
   const item = await getWatchlistItem(session.user.id, tmdbId)
   return NextResponse.json({ status: item?.status ?? null })
@@ -26,23 +26,34 @@ export async function PATCH(
   if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
   const { tmdbId: raw } = await params
-  const tmdbId = parseInt(raw, 10)
-  if (isNaN(tmdbId)) return NextResponse.json({ error: 'Invalid id' }, { status: 400 })
+  const tmdbId = Number(raw)
+  if (!Number.isInteger(tmdbId) || tmdbId <= 0 || tmdbId > 2147483647) return NextResponse.json({ error: 'Invalid id' }, { status: 400 })
 
-  const body = await req.json()
+  const body = await req.json().catch(() => null)
+  if (!body || typeof body !== 'object') return NextResponse.json({ error: 'Invalid request body' }, { status: 400 })
   const validStatuses = new Set(['want_to_watch', 'watching', 'watched'])
   if (body.status !== undefined && !validStatuses.has(body.status)) {
     return NextResponse.json({ error: 'Invalid watch status' }, { status: 400 })
   }
   if (body.progressPercent !== undefined &&
-      (!Number.isFinite(Number(body.progressPercent)) || Number(body.progressPercent) < 0 || Number(body.progressPercent) > 100)) {
+      (!Number.isFinite(body.progressPercent) || body.progressPercent < 0 || body.progressPercent > 100)) {
     return NextResponse.json({ error: 'Progress must be between 0 and 100' }, { status: 400 })
   }
   for (const field of ['currentSeason', 'currentEpisode'] as const) {
     if (body[field] !== undefined && body[field] !== null &&
-        (!Number.isFinite(Number(body[field])) || Number(body[field]) < 1)) {
+        (!Number.isInteger(body[field]) || body[field] < 1 || body[field] > 2147483647)) {
       return NextResponse.json({ error: `${field} must be a positive number` }, { status: 400 })
     }
+  }
+
+  if (body.rating !== undefined && body.rating !== null && (!Number.isInteger(body.rating) || body.rating < 1 || body.rating > 10)) {
+    return NextResponse.json({ error: 'Rating must be between 1 and 10' }, { status: 400 })
+  }
+  if (body.rewatchCount !== undefined && (!Number.isInteger(body.rewatchCount) || body.rewatchCount < 0 || body.rewatchCount > 2147483647)) {
+    return NextResponse.json({ error: 'Invalid rewatch count' }, { status: 400 })
+  }
+  if (body.notes !== undefined && body.notes !== null && (typeof body.notes !== 'string' || body.notes.length > 10_000)) {
+    return NextResponse.json({ error: 'Notes must be at most 10,000 characters' }, { status: 400 })
   }
 
   try {
@@ -72,8 +83,8 @@ export async function DELETE(
   if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
   const { tmdbId: raw } = await params
-  const tmdbId = parseInt(raw, 10)
-  if (isNaN(tmdbId)) return NextResponse.json({ error: 'Invalid id' }, { status: 400 })
+  const tmdbId = Number(raw)
+  if (!Number.isInteger(tmdbId) || tmdbId <= 0 || tmdbId > 2147483647) return NextResponse.json({ error: 'Invalid id' }, { status: 400 })
 
   await removeFromWatchlist(session.user.id, tmdbId)
   return NextResponse.json({ success: true })

@@ -1,3 +1,4 @@
+import { boundedInteger } from '@/lib/request-limits'
 import { NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth'
 import { Prisma } from '@prisma/client'
@@ -17,8 +18,8 @@ export async function GET(req: Request) {
     return NextResponse.json({ stats })
   }
 
-  const page   = parseInt(searchParams.get('page')  ?? '1',  10)
-  const limit  = parseInt(searchParams.get('limit') ?? '20', 10)
+  const page = boundedInteger(searchParams.get('page'), 1, 10_000)
+  const limit = boundedInteger(searchParams.get('limit'), 20, 100)
   const sortBy = (searchParams.get('sort') ?? 'date') as 'date' | 'score'
 
   const result = await getUserRatings(session.user.id, { page, limit, sortBy })
@@ -44,14 +45,14 @@ export async function POST(req: Request) {
     const complexity = body.complexity
     const suspense = body.suspense
 
-    if (!Number.isInteger(tmdbId) || tmdbId <= 0) {
+    if (!Number.isInteger(tmdbId) || tmdbId <= 0 || tmdbId > 2147483647) {
       return NextResponse.json({ error: 'tmdbId must be a positive integer' }, { status: 400 })
     }
     if (!Number.isFinite(score) || score < 1 || score > 100) {
       return NextResponse.json({ error: 'score must be a number from 1 to 100' }, { status: 400 })
     }
-    if (!title) {
-      return NextResponse.json({ error: 'title is required' }, { status: 400 })
+    if (!title || title.length > 300) {
+      return NextResponse.json({ error: 'title must be 1–300 characters' }, { status: 400 })
     }
 
     // Dimension ratings are 1–10 each and entirely optional
@@ -70,24 +71,24 @@ export async function POST(req: Request) {
       posterPath: typeof posterPath === 'string' || posterPath === null ? (posterPath ?? null) : null,
       releaseDate: typeof releaseDate === 'string' ? releaseDate : null,
       score,
-      storytelling: storytelling === null || storytelling === undefined ? null : Number(storytelling),
-      characters: characters === null || characters === undefined ? null : Number(characters),
-      entertainment: entertainment === null || entertainment === undefined ? null : Number(entertainment),
-      emotion: emotion === null || emotion === undefined ? null : Number(emotion),
-      complexity: complexity === null || complexity === undefined ? null : Number(complexity),
-      suspense: suspense === null || suspense === undefined ? null : Number(suspense),
-      review: typeof review === 'string' ? review.trim() || null : null,
+      storytelling: storytelling === null || storytelling === undefined ? null : Math.round(Number(storytelling)),
+      characters: characters === null || characters === undefined ? null : Math.round(Number(characters)),
+      entertainment: entertainment === null || entertainment === undefined ? null : Math.round(Number(entertainment)),
+      emotion: emotion === null || emotion === undefined ? null : Math.round(Number(emotion)),
+      complexity: complexity === null || complexity === undefined ? null : Math.round(Number(complexity)),
+      suspense: suspense === null || suspense === undefined ? null : Math.round(Number(suspense)),
+      review: typeof review === 'string' ? review.trim().slice(0, 10_000) || null : null,
       genreIds: Array.isArray(genreIds)
-        ? (genreIds as unknown[]).map(value => Number(value)).filter((value): value is number => Number.isInteger(value))
+        ? genreIds.map(value => Number(value)).filter(value => Number.isInteger(value) && value > 0 && value <= 2147483647).slice(0, 50)
         : undefined,
-      runtime: typeof runtime === 'number' && Number.isFinite(runtime) ? runtime : null,
+      runtime: typeof runtime === 'number' && Number.isInteger(runtime) && runtime >= 0 && runtime <= 2147483647 ? runtime : null,
       voteAverage: typeof voteAverage === 'number' && Number.isFinite(voteAverage) ? voteAverage : null,
-      voteCount: typeof voteCount === 'number' && Number.isFinite(voteCount) ? voteCount : null,
+      voteCount: typeof voteCount === 'number' && Number.isInteger(voteCount) && voteCount >= 0 && voteCount <= 2147483647 ? voteCount : null,
       popularity: typeof popularity === 'number' && Number.isFinite(popularity) ? popularity : null,
       originalLanguage: typeof originalLanguage === 'string' ? originalLanguage : null,
-      budget: typeof budget === 'number' && Number.isFinite(budget) ? budget : null,
+      budget: typeof budget === 'number' && Number.isInteger(budget) && budget >= 0 && budget <= 2147483647 ? budget : null,
       keywords: Array.isArray(keywords)
-        ? (keywords as unknown[]).filter((value): value is string => typeof value === 'string')
+        ? keywords.filter((value): value is string => typeof value === 'string').slice(0, 100).map(value => value.slice(0, 200))
         : undefined,
     })
 

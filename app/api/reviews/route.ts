@@ -1,3 +1,4 @@
+import { boundedInteger } from '@/lib/request-limits'
 import { NextRequest, NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
@@ -17,7 +18,7 @@ export async function GET(req: NextRequest) {
   if (isNaN(tmdbId)) return NextResponse.json({ error: 'tmdbId required' }, { status: 400 })
 
   const sort   = (searchParams.get('sort') ?? 'helpful') as SortMode
-  const limit  = Math.min(parseInt(searchParams.get('limit') ?? '20', 10), 50)
+  const limit  = boundedInteger(searchParams.get('limit'), 20, 50)
   const cursor = searchParams.get('cursor') ?? undefined
 
   const viewerId  = session?.user?.id ?? null

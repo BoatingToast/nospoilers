@@ -1,3 +1,4 @@
+import { boundedInteger } from '@/lib/request-limits'
 import { NextResponse } from 'next/server'
 import { searchMovies, getTrendingMovies } from '@/services/tmdb'
 import { enforceRateLimit } from '@/lib/rate-limit'
@@ -10,7 +11,7 @@ export async function GET(req: Request) {
 
   const { searchParams } = new URL(req.url)
   const query = searchParams.get('q')
-  const page  = parseInt(searchParams.get('page') ?? '1', 10)
+  const page = boundedInteger(searchParams.get('page'), 1, 500)
 
   try {
     if (query && query.trim()) {

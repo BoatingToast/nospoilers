@@ -34,6 +34,8 @@ export default function OnboardingPage() {
         return
       }
       setStep(2)
+    } catch {
+      setError('Could not save movies. Please try again.')
     } finally {
       setLoading(false)
     }

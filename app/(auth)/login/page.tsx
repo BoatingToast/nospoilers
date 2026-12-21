@@ -28,7 +28,9 @@ export default function LoginPage() {
       })
 
       if (result?.error) {
-        setError('Invalid email or password.')
+        setError(result.error === 'CredentialsSignin'
+          ? 'Invalid email or password.'
+          : 'Sign in is temporarily unavailable. Please try again.')
         return
       }
       if (!result?.ok) {
@@ -36,13 +38,17 @@ export default function LoginPage() {
         return
       }
 
-      // Hard navigation so the browser sends the freshly-set session cookie with the
-      // request, middleware evaluates onboardingCompleted, and ALL server components
-      // re-render in authenticated state.
+      // Reload with the newly issued session cookie and keep redirects same-origin.
       const requestedDestination = new URLSearchParams(window.location.search).get('callbackUrl')
-      const safeDestination = requestedDestination?.startsWith('/') && !requestedDestination.startsWith('//')
-        ? requestedDestination
-        : '/discover'
+      let safeDestination = '/discover'
+      if (requestedDestination) {
+        try {
+          const destination = new URL(requestedDestination, window.location.origin)
+          if (destination.origin === window.location.origin && /^https?:$/.test(destination.protocol)) {
+            safeDestination = destination.pathname + destination.search + destination.hash
+          }
+        } catch { /* Invalid callback URL; use the default destination. */ }
+      }
       window.location.assign(safeDestination)
     } catch {
       setError('Could not reach NoSpoilers. Check your connection and try again.')

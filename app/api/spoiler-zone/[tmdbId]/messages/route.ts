@@ -1,3 +1,4 @@
+import { boundedInteger } from '@/lib/request-limits'
 import { NextResponse }                                        from 'next/server'
 import { getServerSession }                                   from 'next-auth'
 import { authOptions }                                        from '@/lib/auth'
@@ -38,15 +39,7 @@ export async function GET(req: Request, { params }: Params) {
   const filter      = url.searchParams.get('filter') ?? 'newest'
   const q           = url.searchParams.get('q')?.trim()
   const level       = url.searchParams.get('level') ?? 'safe'  // spoiler level tab
-  const limit       = Math.min(parseInt(url.searchParams.get('limit') ?? '50', 10), 100)
-
-  // Pinned messages — always returned as a separate array
-  const pinnedRows = await prisma.spoilerZoneMessage.findMany({
-    where:   { tmdbId, isPinned: true },
-    include: MSG_INCLUDE,
-    orderBy: { createdAt: 'asc' },
-    take:    10,
-  })
+  const limit       = boundedInteger(url.searchParams.get('limit'), 50, 100)
 
   // Base where clause: top-level messages only (no replies in main feed)
   const validLevel = VALID_SPOILER_LEVELS.includes(level as never) ? level : 'safe'
@@ -62,100 +55,52 @@ export async function GET(req: Request, { params }: Params) {
     ...(q && canSearchLevel ? { content: { contains: q, mode: 'insensitive' as const } } : {}),
   }
 
-  // Date filter for "top_*" modes
-  let dateFilter: object = {}
-  if (filter === 'top_today') {
-    const since = new Date(); since.setHours(0, 0, 0, 0)
-    dateFilter = { createdAt: { gte: since } }
-  } else if (filter === 'top_week') {
-    const since = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000)
-    dateFilter = { createdAt: { gte: since } }
-  } else if (filter === 'top_month') {
-    const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000)
-    dateFilter = { createdAt: { gte: since } }
-  }
-
+  // Keyset pagination follows the actual sort order and breaks ties by id.
+  // For chronological modes, fetch newest first then display the page ascending.
   const isTopMode = filter.startsWith('top')
-  const orderBy   = isTopMode
-    ? [{ voteScore: 'desc' as const }, { createdAt: 'desc' as const }]
-    : { createdAt: 'asc' as const }   // ascending so feed reads top-to-bottom
-
-  // For "newest" (live) mode: on first load fetch the last `limit` messages.
-  // When cursor is set (load-earlier), fetch messages older than cursor.
-  let cursorFilter: object = {}
-  if (cursor) {
-    const cursorDate = await getCursorDate(cursor)
-    if (isTopMode) {
-      // top modes: cursor by createdAt desc — fetch older
-      cursorFilter = { createdAt: { lt: cursorDate } }
-    } else {
-      // live (asc) mode: cursor = oldest loaded message — fetch even older
-      cursorFilter = { createdAt: { lt: cursorDate } }
-    }
-  }
-
-  // Fetch limit+1 to detect hasMore
-  const rows = await prisma.spoilerZoneMessage.findMany({
-    where:   { ...baseWhere, ...dateFilter, ...cursorFilter },
-    include: MSG_INCLUDE,
-    orderBy,
-    take:    limit + 1,
-  })
-
-  const hasMore = rows.length > limit
-  const page    = hasMore ? rows.slice(0, limit) : rows
-
-  // For live (asc) initial load with no cursor: we only want the LAST `limit` rows.
-  // Since they're ordered ASC, if no cursor and more rows exist we need the tail.
-  // We handle this by fetching with a DESC order first and reversing:
-  const messages = page
-
-  if (!isTopMode && !cursor) {
-    // Re-fetch most-recent `limit` messages in DESC, then reverse for ASC display
-    const recent = await prisma.spoilerZoneMessage.findMany({
-      where:   { ...baseWhere, ...dateFilter },
+  const timeWindow = filter === 'top_today' ? 1 : filter === 'top_week' ? 7 : filter === 'top_month' ? 30 : null
+  const since = timeWindow === null ? undefined : new Date(Date.now() - timeWindow * 86_400_000)
+  if (filter === 'top_today') since?.setHours(0, 0, 0, 0)
+  const orderBy = isTopMode
+    ? [{ voteScore: 'desc' as const }, { createdAt: 'desc' as const }, { id: 'desc' as const }]
+    : [{ createdAt: 'desc' as const }, { id: 'desc' as const }]
+  const cursorRow = cursor ? await prisma.spoilerZoneMessage.findFirst({
+    where: { id: cursor, tmdbId, parentId: null },
+    select: { id: true, createdAt: true, voteScore: true },
+  }) : null
+  if (cursor && !cursorRow) return NextResponse.json({ error: 'Invalid message cursor' }, { status: 400 })
+  const older = cursorRow ? [
+    { createdAt: { lt: cursorRow.createdAt } },
+    { createdAt: cursorRow.createdAt, id: { lt: cursorRow.id } },
+  ] : []
+  const cursorWhere = !cursorRow ? {} : isTopMode ? {
+    OR: [
+      { voteScore: { lt: cursorRow.voteScore } },
+      { voteScore: cursorRow.voteScore, OR: older },
+    ],
+  } : { OR: older }
+  const [pinnedRows, rows] = await Promise.all([
+    prisma.spoilerZoneMessage.findMany({
+      where: { tmdbId, isPinned: true, isDeleted: false },
       include: MSG_INCLUDE,
-      orderBy: { createdAt: 'desc' as const },
-      take:    limit,
-    })
-    recent.reverse()
-    const totalCount = await prisma.spoilerZoneMessage.count({ where: { ...baseWhere } })
-    const olderExist = totalCount > limit
-
-    const pinnedSet = new Set(pinnedRows.map(p => p.id))
-    return NextResponse.json(
-      {
-        messages: recent.filter(m => !pinnedSet.has(m.id)).map(m => formatMessage(m, currentUser, viewerProgress)),
-        pinned: pinnedRows.map(p => formatMessage(p, currentUser, viewerProgress)),
-        nextCursor: recent.length > 0 ? recent[0].id : null,   // oldest in current page
-        hasMore: olderExist,
-      },
-      { headers: { 'Cache-Control': 'private, no-store, max-age=0' } },
-    )
-  }
-
-  // For load-earlier (cursor set) or top modes:
-  // In load-earlier (ASC), we fetched older rows in DESC order above to get the tail, but here
-  // we already have ASC rows from the cursor query — for cursor case, just use them.
-  const pinnedSet = new Set(pinnedRows.map(p => p.id))
-  const nextCursor = messages.length > 0
-    ? (isTopMode ? messages[messages.length - 1].id : messages[0].id)
-    : null
-
-  return NextResponse.json(
-    {
-      messages: messages.filter(m => !pinnedSet.has(m.id)).map(m => formatMessage(m, currentUser, viewerProgress)),
-      pinned: pinnedRows.map(p => formatMessage(p, currentUser, viewerProgress)),
-      nextCursor,
-      hasMore,
-    },
-    { headers: { 'Cache-Control': 'private, no-store, max-age=0' } },
-  )
-}
-
-async function getCursorDate(cursor: string): Promise<Date> {
-  const msg = await prisma.spoilerZoneMessage.findUnique({ where: { id: cursor }, select: { createdAt: true } })
-  return msg?.createdAt ?? new Date()
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], take: 10,
+    }),
+    prisma.spoilerZoneMessage.findMany({
+      where: { ...baseWhere, isPinned: false, ...(since ? { createdAt: { gte: since } } : {}), ...cursorWhere },
+      include: MSG_INCLUDE,
+      orderBy,
+      take: limit + 1,
+    }),
+  ])
+  const hasMore = rows.length > limit
+  const page = rows.slice(0, limit)
+  const nextCursor = page.at(-1)?.id ?? null
+  if (!isTopMode) page.reverse()
+  return NextResponse.json({
+    messages: page.map(message => formatMessage(message, currentUser, viewerProgress)),
+    pinned: pinnedRows.map(message => formatMessage(message, currentUser, viewerProgress)),
+    nextCursor, hasMore,
+  }, { headers: { 'Cache-Control': 'private, no-store, max-age=0' } })
 }
 
 // ── POST /api/spoiler-zone/[tmdbId]/messages ──────────────────────────────────

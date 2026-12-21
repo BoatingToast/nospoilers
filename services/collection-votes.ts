@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/db'
 import type { VoteType, VoteResult } from '@/types'
 
@@ -8,39 +9,35 @@ export async function castVote(
   collectionId: string,
   voteType:     VoteType,
 ): Promise<VoteResult> {
-  // Verify collection exists + owner check
-  const col = await prisma.collection.findUnique({
-    where:  { id: collectionId },
-    select: { userId: true, isPublic: true },
+  return prisma.$transaction(async tx => {
+    const collection = await lockCollection(tx, collectionId)
+    if (collection.userId === userId) throw new Error('Cannot vote on your own collection')
+    await tx.collectionVote.upsert({
+      where: { userId_collectionId: { userId, collectionId } },
+      create: { userId, collectionId, voteType },
+      update: { voteType },
+    })
+    const stats = await recalcAnalytics(tx, collectionId)
+    return { ...stats, userVote: voteType }
   })
-  if (!col) throw new Error('Collection not found')
-  if (!col.isPublic) throw new Error('Collection not found')
-  if (col.userId === userId) throw new Error('Cannot vote on your own collection')
-
-  await prisma.collectionVote.upsert({
-    where:  { userId_collectionId: { userId, collectionId } },
-    create: { userId, collectionId, voteType },
-    update: { voteType },
-  })
-
-  const stats = await recalcAnalytics(collectionId)
-  return { ...stats, userVote: voteType }
 }
 
-// ─── Remove a vote ────────────────────────────────────────────────────────────
-
-export async function removeVote(
-  userId:       string,
-  collectionId: string,
-): Promise<VoteResult> {
-  const collection = await prisma.collection.findFirst({
-    where: { id: collectionId, isPublic: true },
-    select: { id: true },
+export async function removeVote(userId: string, collectionId: string): Promise<VoteResult> {
+  return prisma.$transaction(async tx => {
+    await lockCollection(tx, collectionId)
+    await tx.collectionVote.deleteMany({ where: { userId, collectionId } })
+    const stats = await recalcAnalytics(tx, collectionId)
+    return { ...stats, userVote: null }
   })
-  if (!collection) throw new Error('Collection not found')
-  await prisma.collectionVote.deleteMany({ where: { userId, collectionId } })
-  const stats = await recalcAnalytics(collectionId)
-  return { ...stats, userVote: null }
+}
+
+async function lockCollection(tx: Prisma.TransactionClient, collectionId: string) {
+  // Serialize mutations for this collection across application instances.
+  const [collection] = await tx.$queryRaw<Array<{ userId: string; isPublic: boolean }>>`
+    SELECT "userId", "isPublic" FROM "Collection" WHERE id = ${collectionId} FOR NO KEY UPDATE
+  `
+  if (!collection?.isPublic) throw new Error('Collection not found')
+  return collection
 }
 
 // ─── Get the viewing user's current vote ─────────────────────────────────────
@@ -58,16 +55,17 @@ export async function getUserVote(
 
 // ─── Recalculate + persist analytics ─────────────────────────────────────────
 
-export async function recalcAnalytics(collectionId: string) {
-  const [upvotes, downvotes] = await Promise.all([
-    prisma.collectionVote.count({ where: { collectionId, voteType: 'upvote'   } }),
-    prisma.collectionVote.count({ where: { collectionId, voteType: 'downvote' } }),
-  ])
+async function recalcAnalytics(tx: Prisma.TransactionClient, collectionId: string) {
+  const counts = await tx.collectionVote.groupBy({
+    by: ['voteType'], where: { collectionId }, _count: { _all: true },
+  })
+  const upvotes = counts.find(row => row.voteType === 'upvote')?._count._all ?? 0
+  const downvotes = counts.find(row => row.voteType === 'downvote')?._count._all ?? 0
 
   const score           = upvotes - downvotes
   const popularityScore = wilsonScore(upvotes, downvotes)
 
-  await prisma.collectionAnalytics.upsert({
+  await tx.collectionAnalytics.upsert({
     where:  { collectionId },
     create: { collectionId, upvotes, downvotes, score, popularityScore },
     update: { upvotes, downvotes, score, popularityScore },

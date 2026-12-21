@@ -11,16 +11,15 @@ import type { RecAccuracy } from '@/types'
 // ─── Public API ───────────────────────────────────────────────────────────────
 
 export async function getRecAccuracy(userId: string): Promise<RecAccuracy> {
-  const feedbacks = await prisma.recommendationFeedback.findMany({
-    where:  { userId },
-    select: { feedback: true },
+  const groups = await prisma.recommendationFeedback.groupBy({
+    by: ['feedback'], where: { userId }, _count: { _all: true },
   })
-
-  const total       = feedbacks.length
-  const loved       = feedbacks.filter(f => f.feedback === 'liked').length
-  const accepted    = feedbacks.filter(f => f.feedback === 'watched' || f.feedback === 'watchlist').length
-  const dismissed   = feedbacks.filter(f => f.feedback === 'dismissed').length
-  const notForMe    = feedbacks.filter(f => f.feedback === 'not_interested').length
+  const counts = new Map(groups.map(group => [group.feedback, group._count._all]))
+  const total = groups.reduce((sum, group) => sum + group._count._all, 0)
+  const loved = counts.get('liked') ?? 0
+  const accepted = (counts.get('watched') ?? 0) + (counts.get('watchlist') ?? 0)
+  const dismissed = counts.get('dismissed') ?? 0
+  const notForMe = counts.get('not_interested') ?? 0
   const accuracyPct = total === 0 ? 0 : Math.round(((loved + accepted) / total) * 100)
 
   return { total, loved, accepted, dismissed, notForMe, accuracyPct }

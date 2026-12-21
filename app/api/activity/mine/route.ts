@@ -1,3 +1,4 @@
+import { boundedInteger } from '@/lib/request-limits'
 import { NextRequest, NextResponse } from 'next/server'
 import { getToken }                  from '@/lib/get-auth-token'
 import { prisma }                    from '@/lib/db'
@@ -7,10 +8,7 @@ export async function GET(req: NextRequest) {
   const token = await getToken({ req })
   if (!token?.id) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
-  const limit = Math.min(
-    parseInt(new URL(req.url).searchParams.get('limit') ?? '8', 10),
-    50,
-  )
+  const limit = boundedInteger(new URL(req.url).searchParams.get('limit'), 8, 50)
 
   const events = await prisma.activityEvent.findMany({
     where:   { userId: token.id as string },

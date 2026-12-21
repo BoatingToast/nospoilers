@@ -79,6 +79,8 @@ export async function getRatingBasedRecs(userId: string): Promise<RatingRec[]> {
     anchors.map(a => getMovieRecommendations(a.tmdbId))
   )
 
+  if (recResults.every(result => result.status === 'rejected')) throw new Error('Recommendation catalog unavailable')
+
   // Aggregate: candidate tmdbId → { movie, which anchors recommended it }
   interface CandidateMeta {
     tmdbId:     number

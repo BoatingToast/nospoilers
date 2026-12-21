@@ -43,8 +43,11 @@ export default function RecommendationFeed() {
     setRefreshing(true)
     setError('')
     try {
-      await fetch('/api/recommendations/refresh', { method: 'POST' })
+      const response = await fetch('/api/recommendations/refresh', { method: 'POST' })
+      if (!response.ok) throw new Error('Refresh failed')
       await fetchPage(1, true)
+    } catch {
+      setError('Could not refresh recommendations. Please try again.')
     } finally {
       setRefreshing(false)
     }
@@ -73,7 +76,7 @@ export default function RecommendationFeed() {
       ) : items.length === 0 ? (
         <EmptyState
           title="No recommendations yet"
-          description="Add your TMDb API key to get started."
+          description="Add favorite films and ratings to personalize your picks."
         />
       ) : (
         <>

@@ -1,7 +1,9 @@
+import type { Prisma } from '@prisma/client'
 import { NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { prisma } from '@/lib/db'
+import { enforceRateLimit } from '@/lib/rate-limit'
 import { parseTasteImport } from '@/services/imports/parser'
 import { matchTasteItems } from '@/services/imports/matcher'
 import type { TasteImportPayload, TasteImportSource } from '@/services/imports/types'
@@ -14,6 +16,13 @@ export async function POST(req: Request) {
   const session = await getServerSession(authOptions)
   if (!session?.user?.id) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
+  const limited = await enforceRateLimit(req, {
+    scope: 'taste-import-preview', identifier: `user:${session.user.id}`, limit: 5, windowMs: 10 * 60 * 1000,
+  })
+  if (limited) return limited
+  if (Number(req.headers.get('content-length')) > MAX_UPLOAD_BYTES + 65_536) {
+    return NextResponse.json({ error: 'Import file is too large.' }, { status: 413 })
+  }
   try {
     const form = await req.formData()
     const file = form.get('file')
@@ -63,7 +72,7 @@ export async function POST(req: Request) {
         matchedRows,
         conflictRows,
         unmatchedRows,
-        payload: payload as any,
+        payload: payload as unknown as Prisma.InputJsonValue,
       },
     })
 

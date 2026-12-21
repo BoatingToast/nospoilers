@@ -15,6 +15,7 @@ import type {
   MovieWatchProvider,
 } from '@/lib/movie-uploads'
 import { selectAutomaticMovieMatch } from '@/lib/movie-matching'
+import { createBoundedAsyncCache } from '@/lib/bounded-async-cache'
 
 // The override keeps browser tests hermetic by pointing them at a local TMDb
 // fixture server. Production continues to use TMDb unless explicitly configured.
@@ -45,9 +46,10 @@ function buildUrl(path: string, params: Record<string, string> = {}): string {
   const apiKey = getRealApiKey()
 
   // Only append api_key when using key-based auth (no Bearer token)
-  if (!token && apiKey) params.api_key = apiKey
+  if (!token && apiKey) url.searchParams.set('api_key', apiKey)
 
   Object.entries(params).forEach(([k, v]) => url.searchParams.set(k, v))
+  url.searchParams.sort()
   return url.toString()
 }
 
@@ -60,24 +62,89 @@ function assertCredentials() {
   }
 }
 
+const MAX_CONCURRENT = 12
+const MAX_QUEUED = 120
+const QUEUE_TIMEOUT_MS = 5_000
+const REQUEST_TIMEOUT_MS = 8_000
+let activeRequests = 0
+const queue: Array<() => void> = []
+const inFlight = new Map<string, Promise<unknown>>()
+
+async function withRequestSlot<T>(work: () => Promise<T>): Promise<T> {
+  if (activeRequests >= MAX_CONCURRENT) {
+    if (queue.length >= MAX_QUEUED) throw new Error('TMDb request capacity exceeded')
+    await new Promise<void>((resolve, reject) => {
+      const resume = () => { clearTimeout(timer); resolve() }
+      const timer = setTimeout(() => {
+        const index = queue.indexOf(resume)
+        if (index >= 0) queue.splice(index, 1)
+        reject(new Error('TMDb request queue timed out'))
+      }, QUEUE_TIMEOUT_MS)
+      queue.push(resume)
+    })
+  } else {
+    activeRequests++
+  }
+  try {
+    return await work()
+  } finally {
+    const next = queue.shift()
+    if (next) next()
+    else activeRequests--
+  }
+}
+
+async function requestTmdb<T>(url: string, path: string, revalidate: number): Promise<T> {
+  const res = await fetch(url, {
+    headers: getHeaders(),
+    next: { revalidate },
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  })
+  if (!res.ok) {
+    await res.body?.cancel().catch(() => undefined)
+    // Avoid including upstream response bodies or credential-bearing URLs in logs.
+    throw new Error(`TMDb ${res.status} on ${path}`)
+  }
+  return res.json() as Promise<T>
+}
+
 async function tmdbFetch<T>(
   path: string,
   params: Record<string, string> = {},
-  revalidate = 3600
+  revalidate = 3600,
 ): Promise<T> {
   assertCredentials()
+  const url = buildUrl(path, params)
+  const key = `${revalidate}:${url}`
+  const existing = inFlight.get(key)
+  if (existing) return existing as Promise<T>
 
-  const res = await fetch(buildUrl(path, params), {
-    headers: getHeaders(),
-    next: { revalidate },
-  })
-
-  if (!res.ok) {
-    const body = await res.text().catch(() => '')
-    throw new Error(`TMDb ${res.status} on ${path}: ${body.slice(0, 200)}`)
+  // The Next data cache handles completed responses; this map coalesces only
+  // overlapping requests within an instance and is cleared on every outcome.
+  const request = withRequestSlot(() => requestTmdb<T>(url, path, revalidate))
+  inFlight.set(key, request)
+  try {
+    return await request
+  } finally {
+    inFlight.delete(key)
   }
+}
 
-  return res.json() as Promise<T>
+// Reuse public candidate data across all recommendation surfaces in a warm
+// instance. Next's fetch data cache still supplies the cross-instance cache.
+const recommendationCatalog = createBoundedAsyncCache<TMDbSearchResponse>(256, 5 * 60_000)
+const movieRuntimes = createBoundedAsyncCache<number | null>(2_048, 24 * 60 * 60_000)
+
+function cachedRecommendationList(path: string, params: Record<string, string> = {}) {
+  const key = `${path}:${JSON.stringify(params)}`
+  return recommendationCatalog.get(key, () => tmdbFetch<TMDbSearchResponse>(path, params))
+}
+
+export function getMovieRuntime(id: number): Promise<number | null> {
+  return movieRuntimes.get(String(id), async () => {
+    const movie = await getMovieById(id)
+    return typeof movie.runtime === 'number' && movie.runtime > 0 ? movie.runtime : null
+  })
 }
 
 // ─── Search ──────────────────────────────────────────────────────────────────
@@ -129,7 +196,7 @@ export async function getMovieVideos(id: number): Promise<TMDbVideosResponse> {
 }
 
 export async function getMovieSimilar(id: number): Promise<TMDbSearchResponse> {
-  return tmdbFetch(`/movie/${id}/similar`)
+  return cachedRecommendationList(`/movie/${id}/similar`)
 }
 
 export async function getMovieKeywords(id: number): Promise<string[]> {
@@ -161,7 +228,7 @@ export async function getMovieWithKeywords(
 }
 
 export async function getMovieRecommendations(id: number): Promise<TMDbSearchResponse> {
-  return tmdbFetch(`/movie/${id}/recommendations`)
+  return cachedRecommendationList(`/movie/${id}/recommendations`)
 }
 
 export async function getMovieWatchProviders(
@@ -211,7 +278,10 @@ export async function getMovieWatchProviders(
 
   const providers = [...providerMap.values()]
     .sort((a, b) => a.displayPriority - b.displayPriority)
-    .map(({ displayPriority: _displayPriority, ...provider }) => provider)
+    .map(provider => ({
+      name: provider.name, url: provider.url, source: provider.source, providerId: provider.providerId,
+      logoPath: provider.logoPath, accessTypes: provider.accessTypes,
+    }))
 
   return { region: regionCode, link: availability.link, providers }
 }
@@ -227,7 +297,7 @@ export async function getPopularMovies(page = 1): Promise<TMDbSearchResponse> {
 }
 
 export async function getTopRatedMovies(page = 1): Promise<TMDbSearchResponse> {
-  return tmdbFetch('/discover/movie', {
+  return cachedRecommendationList('/discover/movie', {
     sort_by: 'vote_average.desc',
     page: String(page),
     include_adult: 'false',
@@ -245,7 +315,7 @@ export async function getMoviesByGenre(
   genreId: number,
   page = 1
 ): Promise<TMDbSearchResponse> {
-  return tmdbFetch('/discover/movie', {
+  return cachedRecommendationList('/discover/movie', {
     with_genres:  String(genreId),
     sort_by:      'popularity.desc',
     page:         String(page),
