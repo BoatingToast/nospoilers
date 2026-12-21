@@ -1,7 +1,7 @@
 import { prisma } from '@/lib/db'
 import { logActivity } from './activity'
 import { generateDNA } from './dna'
-import { getMovieById, getMovieKeywords } from './tmdb'
+import { getMovieWithKeywords } from './tmdb'
 import {
   analyzeReviewTraits,
   applyTraitEvidence,
@@ -129,7 +129,7 @@ export async function upsertRating(
   // failure never rolls back the user's successfully saved rating.
   await recalcTasteProfile(userId).catch(() => {})
   // Log for friends feed
-  void logActivity(userId, 'rated_movie', {
+  await logActivity(userId, 'rated_movie', {
     tmdbId:     input.tmdbId,
     movieTitle: input.title,
     score:      data.score,
@@ -139,9 +139,7 @@ export async function upsertRating(
 }
 
 export async function deleteRating(userId: string, tmdbId: number): Promise<void> {
-  await prisma.movieRating.delete({
-    where: { userId_tmdbId: { userId, tmdbId } },
-  }).catch(() => {}) // swallow if not found
+  await prisma.movieRating.deleteMany({ where: { userId, tmdbId } })
 
   await recalcTasteProfile(userId).catch(() => {})
 }
@@ -163,8 +161,8 @@ export async function getUserRatings(
 ): Promise<{ items: MovieRatingData[]; total: number; hasMore: boolean }> {
   const { page = 1, limit = 20, sortBy = 'date' } = opts
   const orderBy = sortBy === 'score'
-    ? [{ score: 'desc' as const }, { createdAt: 'desc' as const }]
-    : [{ createdAt: 'desc' as const }]
+    ? [{ score: 'desc' as const }, { createdAt: 'desc' as const }, { id: 'desc' as const }]
+    : [{ createdAt: 'desc' as const }, { id: 'desc' as const }]
 
   const [items, total] = await Promise.all([
     prisma.movieRating.findMany({
@@ -181,68 +179,41 @@ export async function getUserRatings(
 }
 
 export async function getRatingStats(userId: string): Promise<RatingStats> {
-  const allRatings = await prisma.movieRating.findMany({
-    where:   { userId },
-    orderBy: { score: 'desc' },
-    select: {
-      score: true, storytelling: true, characters: true,
-      entertainment: true, emotion: true, complexity: true, suspense: true,
-      tmdbId: true, title: true, posterPath: true, createdAt: true,
-    },
-  })
-
-  if (allRatings.length === 0) {
-    return {
-      totalRatings: 0, averageScore: 0,
-      distribution: { '1-20': 0, '21-40': 0, '41-60': 0, '61-80': 0, '81-100': 0 },
-      perfectScores: 0,
-      averageSubRatings: { storytelling: null, characters: null, entertainment: null, emotion: null, complexity: null, suspense: null },
-      topRatedMovies: [], recentRatings: [],
-    }
-  }
-
-  const totalRatings = allRatings.length
-  const averageScore = allRatings.reduce((s, r) => s + r.score, 0) / totalRatings
-
+  const movieSelect = { tmdbId: true, title: true, posterPath: true, score: true } as const
+  const [summary, scores, topRatedMovies, recent] = await Promise.all([
+    prisma.movieRating.aggregate({
+      where: { userId },
+      _count: { _all: true },
+      _avg: { score: true, storytelling: true, characters: true, entertainment: true, emotion: true, complexity: true, suspense: true },
+    }),
+    prisma.movieRating.groupBy({ by: ['score'], where: { userId }, _count: { _all: true } }),
+    prisma.movieRating.findMany({
+      where: { userId }, orderBy: [{ score: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }], take: 10, select: movieSelect,
+    }),
+    prisma.movieRating.findMany({
+      where: { userId }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 5,
+      select: { ...movieSelect, createdAt: true },
+    }),
+  ])
   const distribution: Record<string, number> = { '1-20': 0, '21-40': 0, '41-60': 0, '61-80': 0, '81-100': 0 }
-  for (const r of allRatings) {
-    if (r.score <= 20)       distribution['1-20']++
-    else if (r.score <= 40)  distribution['21-40']++
-    else if (r.score <= 60)  distribution['41-60']++
-    else if (r.score <= 80)  distribution['61-80']++
-    else                     distribution['81-100']++
+  for (const { score, _count } of scores) {
+    const bucket = score <= 20 ? '1-20' : score <= 40 ? '21-40' : score <= 60 ? '41-60' : score <= 80 ? '61-80' : '81-100'
+    distribution[bucket] += _count._all
   }
-
-  const perfectScores = allRatings.filter(r => r.score === 100).length
-
-  const avgSub = (key: keyof typeof allRatings[0]) => {
-    const vals = allRatings.map(r => r[key]).filter((v): v is number => typeof v === 'number')
-    return vals.length ? parseFloat((vals.reduce((s, v) => s + v, 0) / vals.length).toFixed(1)) : null
-  }
-
+  const round = (value: number | null) => value === null ? null : Number(value.toFixed(1))
+  const avg = summary._avg
   return {
-    totalRatings,
-    averageScore: parseFloat(averageScore.toFixed(1)),
+    totalRatings: summary._count._all,
+    averageScore: round(avg.score) ?? 0,
     distribution,
-    perfectScores,
+    perfectScores: scores.find(group => group.score === 100)?._count._all ?? 0,
     averageSubRatings: {
-      storytelling:  avgSub('storytelling'),
-      characters:    avgSub('characters'),
-      entertainment: avgSub('entertainment'),
-      emotion:       avgSub('emotion'),
-      complexity:    avgSub('complexity'),
-      suspense:      avgSub('suspense'),
+      storytelling: round(avg.storytelling), characters: round(avg.characters),
+      entertainment: round(avg.entertainment), emotion: round(avg.emotion),
+      complexity: round(avg.complexity), suspense: round(avg.suspense),
     },
-    topRatedMovies: allRatings.slice(0, 10).map(r => ({
-      tmdbId: r.tmdbId, title: r.title, posterPath: r.posterPath, score: r.score,
-    })),
-    recentRatings: [...allRatings]
-      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
-      .slice(0, 5)
-      .map(r => ({
-        tmdbId: r.tmdbId, title: r.title, posterPath: r.posterPath,
-        score: r.score, createdAt: r.createdAt.toISOString(),
-      })),
+    topRatedMovies,
+    recentRatings: recent.map(rating => ({ ...rating, createdAt: rating.createdAt.toISOString() })),
   }
 }
 
@@ -279,10 +250,7 @@ function normalizeMetadata(input: Pick<UpsertRatingInput,
 
 async function fetchMovieMetadata(tmdbId: number): Promise<CachedMovieMetadata | null> {
   try {
-    const [movie, keywords] = await Promise.all([
-      getMovieById(tmdbId),
-      getMovieKeywords(tmdbId),
-    ])
+    const { movie, keywords } = await getMovieWithKeywords(tmdbId)
     return normalizeMetadata({
       genreIds: movie.genres.map(genre => genre.id),
       runtime: movie.runtime,

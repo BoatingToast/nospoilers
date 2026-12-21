@@ -1,0 +1,15 @@
+import { prisma } from '@/lib/db'
+
+export const runtime = 'nodejs'
+
+/** Readiness probe for deployment tooling. Never returns infrastructure details. */
+export async function GET() {
+  const headers = { 'Cache-Control': 'no-store' }
+  try {
+    await prisma.$queryRaw`SELECT 1 FROM "User" LIMIT 1`
+    return Response.json({ status: 'ok' }, { headers })
+  } catch (error) {
+    console.error('[health] database unavailable', error instanceof Error ? error.name : 'Unknown error')
+    return Response.json({ status: 'unavailable' }, { status: 503, headers })
+  }
+}

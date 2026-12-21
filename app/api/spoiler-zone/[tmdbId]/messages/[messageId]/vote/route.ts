@@ -14,52 +14,48 @@ export async function POST(req: Request, { params }: Params) {
   const session = await getServerSession(authOptions)
   if (!session?.user?.id) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
-  const { messageId } = await params
-  const msg = await prisma.spoilerZoneMessage.findUnique({
-    where:  { id: messageId },
-    select: { id: true, userId: true, isDeleted: true, voteScore: true },
-  })
-  if (!msg || msg.isDeleted) return NextResponse.json({ error: 'Message not found' }, { status: 404 })
-  if (msg.userId === session.user.id) return NextResponse.json({ error: 'Cannot vote own message' }, { status: 400 })
+  const { messageId, tmdbId: rawTmdbId } = await params
+  const tmdbId = Number(rawTmdbId)
+  if (!Number.isInteger(tmdbId) || tmdbId <= 0 || tmdbId > 2147483647) return NextResponse.json({ error: 'Invalid movie' }, { status: 400 })
 
   let body: { type?: string }
   try { body = await req.json() } catch { return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 }) }
 
-  const voteType = body.type
+  const voteType = body?.type
   if (voteType !== 'upvote' && voteType !== 'downvote') {
     return NextResponse.json({ error: 'type must be "upvote" or "downvote"' }, { status: 400 })
   }
 
   const userId = session.user.id
-  const existing = await prisma.spoilerZoneVote.findUnique({
-    where: { messageId_userId: { messageId, userId } },
+  const result = await prisma.$transaction(async tx => {
+    const [message] = await tx.$queryRaw<Array<{ userId: string; isDeleted: boolean }>>`
+      SELECT "userId", "isDeleted" FROM "SpoilerZoneMessage"
+      WHERE id = ${messageId} AND "tmdbId" = ${tmdbId} FOR NO KEY UPDATE
+    `
+    if (!message || message.isDeleted) return { error: 'Message not found', status: 404 } as const
+    if (message.userId === userId) return { error: 'Cannot vote own message', status: 400 } as const
+
+    const existing = await tx.spoilerZoneVote.findUnique({
+      where: { messageId_userId: { messageId, userId } },
+    })
+    const newVote = existing?.type === voteType ? null : voteType
+    const previousValue = existing?.type === 'upvote' ? 1 : existing?.type === 'downvote' ? -1 : 0
+    const nextValue = newVote === 'upvote' ? 1 : newVote === 'downvote' ? -1 : 0
+    if (newVote) {
+      await tx.spoilerZoneVote.upsert({
+        where: { messageId_userId: { messageId, userId } },
+        create: { messageId, userId, type: newVote }, update: { type: newVote },
+      })
+    } else {
+      await tx.spoilerZoneVote.deleteMany({ where: { messageId, userId } })
+    }
+    const updated = await tx.spoilerZoneMessage.update({
+      where: { id: messageId },
+      data: { voteScore: { increment: nextValue - previousValue } },
+      select: { voteScore: true },
+    })
+    return { voteScore: updated.voteScore, userVote: newVote }
   })
-
-  let scoreDelta = 0
-  let newVote: 'upvote' | 'downvote' | null = null
-
-  if (!existing) {
-    // New vote
-    await prisma.spoilerZoneVote.create({ data: { messageId, userId, type: voteType } })
-    scoreDelta = voteType === 'upvote' ? 1 : -1
-    newVote = voteType
-  } else if (existing.type === voteType) {
-    // Toggle off
-    await prisma.spoilerZoneVote.delete({ where: { id: existing.id } })
-    scoreDelta = voteType === 'upvote' ? -1 : 1
-    newVote = null
-  } else {
-    // Switch vote
-    await prisma.spoilerZoneVote.update({ where: { id: existing.id }, data: { type: voteType } })
-    scoreDelta = voteType === 'upvote' ? 2 : -2
-    newVote = voteType
-  }
-
-  const updated = await prisma.spoilerZoneMessage.update({
-    where: { id: messageId },
-    data:  { voteScore: { increment: scoreDelta } },
-    select: { voteScore: true },
-  })
-
-  return NextResponse.json({ voteScore: updated.voteScore, userVote: newVote })
+  if ('error' in result) return NextResponse.json({ error: result.error }, { status: result.status })
+  return NextResponse.json(result)
 }

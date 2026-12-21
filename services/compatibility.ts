@@ -1,6 +1,5 @@
 import { prisma } from '@/lib/db'
 import type { DNAScores, CompatibilityResult } from '@/types'
-import { getPersonalityBySlug } from './personality'
 import { ratingCompatibilityScore } from './ratings'
 import type { PersonalitySlug } from '@/types'
 
@@ -98,7 +97,7 @@ function buildReasons(
   return reasons.slice(0, 4)
 }
 
-function buildInsight(score: number, sharedMovies: number, aPersonality: string | null, bPersonality: string | null): string {
+function buildInsight(score: number, sharedMovies: number): string {
   if (score >= 90) return 'You have near-identical film taste — you\'d probably love watching movies together.'
   if (score >= 80) return 'Strong cinematic chemistry. You\'ll agree on most movie nights.'
   if (score >= 70) return 'Solid overlap in what you value in films, with just enough difference to keep things interesting.'
@@ -173,7 +172,7 @@ export async function computeCompatibility(
   const score        = Math.min(100, Math.round(rawScore))
 
   const reasons = buildReasons(dnaA, dnaB, sharedMovieObjs.map(m => m.title), sharedGenreList, score)
-  const insight = buildInsight(score, sharedMovieObjs.length, persA, persB)
+  const insight = buildInsight(score, sharedMovieObjs.length)
 
   // Persist
   await prisma.tasteCompatibility.upsert({
@@ -239,14 +238,13 @@ export async function findSimilarUsers(userId: string, limit = 6) {
       onboardingMovies: { select: { tmdbId: true } },
       tasteProfile:     true,
       personality:      { select: { primaryType: true } },
-      following:        { select: { followingId: true } },
+
     },
   })
   if (!user) return []
 
   const myMovieIds   = user.onboardingMovies.map(m => m.tmdbId)
   const myPersonality = user.personality?.primaryType ?? null
-  const followingIds  = new Set(user.following.map(f => f.followingId))
 
   // Find users who share movies, same/compatible personality, excluding self and already-following
   const candidates = await prisma.user.findMany({
@@ -259,7 +257,8 @@ export async function findSimilarUsers(userId: string, limit = 6) {
       id: true, username: true, avatarUrl: true,
       onboardingMovies: { select: { tmdbId: true } },
       personality:      { select: { primaryType: true } },
-      followers:        { select: { followerId: true } },
+      _count:           { select: { followers: true } },
+      followers:        { where: { followerId: userId }, select: { id: true } },
     },
     take: 30,
   })
@@ -276,12 +275,12 @@ export async function findSimilarUsers(userId: string, limit = 6) {
       username:      candidate.username,
       avatarUrl:     candidate.avatarUrl ?? null,
       personality:   candidate.personality?.primaryType
-                       ? { slug: candidate.personality.primaryType as PersonalitySlug, ...({} as any) }
+                       ? { slug: candidate.personality.primaryType as PersonalitySlug }
                        : null,
       compatScore:   Math.min(99, score + 40), // estimated
       sharedMovies:  sharedCount,
-      followerCount: candidate.followers.length,
-      isFollowing:   followingIds.has(candidate.id),
+      followerCount: candidate._count.followers,
+      isFollowing:   candidate.followers.length > 0,
     }
   }).sort((a, b) => b.sharedMovies - a.sharedMovies || b.compatScore - a.compatScore)
     .slice(0, limit)

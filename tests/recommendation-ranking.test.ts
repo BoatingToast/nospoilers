@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 // Node 22 runs this erasable TypeScript test directly.
 // @ts-expect-error explicit TypeScript extension is intentional for node:test
-import { buildGenreAffinities, pickDiverseRecommendations, scoreGenreAffinity, selectPositiveRatingAnchors } from '../services/recommendation-ranking.ts'
+import { buildGenreAffinities, pickDiverseRecommendations, scoreGenreAffinity, selectPositiveRatingAnchors, selectRuntimeShortlist } from '../services/recommendation-ranking.ts'
 // @ts-expect-error explicit TypeScript extension is intentional for node:test
 import { loadRecommendationRatingRows } from '../services/recommendation-rating-evidence.ts'
 
@@ -75,4 +75,16 @@ test('rating evidence does not hide unrelated database failures', async () => {
   )
 
   assert.equal(legacyQueryCalled, false)
+})
+
+
+test('runtime enrichment is bounded, unique and preserves room for classics', () => {
+  const general: Array<{ id: number; runtime?: number | null }> = Array.from({ length: 30 }, (_, id) => ({ id, runtime: id === 0 ? 100 : null }))
+  const classics = [{ id: 1 }, { id: 100 }, { id: 101 }, { id: 102 }, { id: 103 }]
+  const shortlist = selectRuntimeShortlist(general, classics)
+  assert.equal(shortlist.length, 12)
+  assert.equal(new Set(shortlist.map(movie => movie.id)).size, 12)
+  assert.ok(!shortlist.some(movie => movie.id === 0))
+  assert.equal(shortlist.filter(movie => movie.id >= 100).length, 3)
+  assert.equal(selectRuntimeShortlist(general, []).length, 12)
 })

@@ -19,7 +19,7 @@ export async function GET(req: Request) {
   try {
     const mood = parseRecommendationMood(new URL(req.url).searchParams)
     const groups = await getCuratedRecs(session.user.id, mood)
-    return NextResponse.json(groups)
+    return NextResponse.json(groups, { headers: { 'Cache-Control': 'private, no-store' } })
   } catch (err) {
     console.error('curated-recs error:', err)
     return NextResponse.json(

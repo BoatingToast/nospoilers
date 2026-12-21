@@ -13,6 +13,7 @@ export type ActivityType =
   | 'accepted_friend_request'
   | 'rated_movie'
   | 'added_to_watchlist'
+  | 'watched_movie'
   | 'created_collection'
   | 'earned_achievement'
 

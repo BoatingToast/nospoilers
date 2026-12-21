@@ -1,3 +1,4 @@
+import { boundedInteger } from '@/lib/request-limits'
 /**
  * GET /api/users/search
  *
@@ -13,6 +14,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getToken }                   from '@/lib/get-auth-token'
 import { prisma }                     from '@/lib/db'
+import type { Prisma } from '@prisma/client'
 
 export async function GET(req: NextRequest) {
   const token = await getToken({ req })
@@ -22,47 +24,22 @@ export async function GET(req: NextRequest) {
   const q      = url.searchParams.get('q')?.trim() ?? ''
   const filter = url.searchParams.get('filter') ?? 'all'
   const sort   = url.searchParams.get('sort')   ?? 'most_followers'
-  const limit  = Math.min(50, parseInt(url.searchParams.get('limit') ?? '24', 10))
+  const limit  = boundedInteger(url.searchParams.get('limit'), 24, 50)
 
-  // Determine which user IDs to include based on filter
-  let filterIds: string[] | null = null
-
-  if (myId && filter !== 'all') {
-    if (filter === 'following') {
-      const rows = await prisma.userFollow.findMany({
-        where:  { followerId: myId },
-        select: { followingId: true },
-      })
-      filterIds = rows.map(r => r.followingId)
-    } else if (filter === 'followers') {
-      const rows = await prisma.userFollow.findMany({
-        where:  { followingId: myId },
-        select: { followerId: true },
-      })
-      filterIds = rows.map(r => r.followerId)
-    } else if (filter === 'friends') {
-      const rows = await prisma.friendship.findMany({
-        where:  { OR: [{ userAId: myId }, { userBId: myId }] },
-        select: { userAId: true, userBId: true },
-      })
-      filterIds = rows.map(r => r.userAId === myId ? r.userBId : r.userAId)
-    }
-    if (filterIds?.length === 0) return NextResponse.json([])
-  }
-
-  // Exclude self
-  const excludeId = myId ?? '__nobody__'
-
-  const baseWhere = {
+  const relationship: Prisma.UserWhereInput = !myId ? {} :
+    filter === 'following' ? { followers: { some: { followerId: myId } } } :
+    filter === 'followers' ? { following: { some: { followingId: myId } } } :
+    filter === 'friends' ? { OR: [
+      { friendshipsAsA: { some: { userBId: myId } } },
+      { friendshipsAsB: { some: { userAId: myId } } },
+    ] } : {}
+  const baseWhere: Prisma.UserWhereInput = {
     onboardingCompleted: true,
-    id:                  { not: excludeId },
-    ...(q ? {
-      OR: [
-        { username:    { contains: q, mode: 'insensitive' as const } },
-        { displayName: { contains: q, mode: 'insensitive' as const } },
-      ],
-    } : {}),
-    ...(filterIds ? { id: { in: filterIds, not: excludeId } } : {}),
+    id: { not: myId ?? '__nobody__' },
+    AND: [relationship, ...(q ? [{ OR: [
+      { username: { contains: q, mode: 'insensitive' as const } },
+      { displayName: { contains: q, mode: 'insensitive' as const } },
+    ] }] : [])],
   }
 
   let orderBy: object = { followers: { _count: 'desc' as const } }

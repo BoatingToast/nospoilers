@@ -67,75 +67,81 @@ export async function getRecPersonas(userId: string): Promise<RecPersona[]> {
   // Use top 3 favorites, generate one persona each
   const top3Favs = user.onboardingMovies.slice(0, 3)
 
-  await Promise.allSettled(
-    top3Favs.map(async fav => {
-      const [recRes, simRes] = await Promise.allSettled([
-        getMovieRecommendations(fav.tmdbId),
-        getMovieSimilar(fav.tmdbId),
-      ])
+  const favoritePools = await Promise.all(top3Favs.map(async fav => {
+    const [recRes, simRes] = await Promise.allSettled([
+      getMovieRecommendations(fav.tmdbId),
+      getMovieSimilar(fav.tmdbId),
+    ])
+    return {
+      fav,
+      available: recRes.status === 'fulfilled' || simRes.status === 'fulfilled',
+      recommendations: recRes.status === 'fulfilled' ? recRes.value.results : [],
+      similar: simRes.status === 'fulfilled' ? simRes.value.results : [],
+    }
+  }))
 
-      const candidates: TMDbMovie[] = []
-      if (recRes.status === 'fulfilled') candidates.push(...recRes.value.results)
-      if (simRes.status === 'fulfilled') candidates.push(...simRes.value.results)
+  if (favoritePools.every(pool => !pool.available)) throw new Error('Recommendation catalog unavailable')
 
-      // Score against the specific favorite's genre DNA
-      const favMovieDNA = computeMovieVibe({
-        id: fav.tmdbId,
-        genres: (fav.genreIds ?? []).map(id => ({ id, name: '' })),
-        runtime: null, vote_average: 7.5, vote_count: 500,
-        popularity: 50, release_date: '2010-01-01', original_language: 'en',
-      })
+  for (const { fav, recommendations, similar } of favoritePools) {
+    const candidates: TMDbMovie[] = [...recommendations, ...similar]
 
-      const deduped = new Map<number, TMDbMovie>()
-      for (const m of candidates) {
-        if (
-          !seenIds.has(m.id) && m.poster_path && m.vote_count >= 80 &&
-          isCandidateAllowed(m, preferenceProfile)
-        )
-          deduped.set(m.id, m)
-      }
-
-      const scoredForFav = [...deduped.values()]
-        .map(m => {
-          const movieDNA = computeMovieVibe({
-            id: m.id,
-            genres: (m.genre_ids ?? []).map(id => ({ id, name: '' })),
-            runtime: null, vote_average: m.vote_average, vote_count: m.vote_count,
-            popularity: m.popularity, release_date: m.release_date, original_language: m.original_language,
-          })
-          // Score = similarity to the specific favorite's DNA
-          const diff  = Object.keys(favMovieDNA).reduce(
-            (s, k) => s + Math.abs(movieDNA[k as keyof DNAScores] - favMovieDNA[k as keyof DNAScores]), 0
-          )
-          const preferencePts = preferenceScoreAdjustment(m, preferenceProfile, {
-            movieDNA,
-            sourceStrength: 0.9,
-          })
-          const score = Math.max(0, Math.min(100, Math.round(100 - diff * 7 + preferencePts)))
-          return { m, score, movieDNA }
-        })
-        .filter(x => x.score >= 50)
-        .sort((a, b) => b.score - a.score)
-        .slice(0, 5)
-
-      if (scoredForFav.length < 3) return  // skip thin personas
-
-      personas.push({
-        id:          `like-${fav.tmdbId}`,
-        title:       `Movies That Feel Like ${fav.title}`,
-        icon:        '🎬',
-        description: `Recommendations with a similar cinematic DNA to ${fav.title}`,
-        movies:      scoredForFav.map(({ m, score }) => ({
-          tmdbId:      m.id,
-          title:       m.title,
-          posterPath:  m.poster_path,
-          releaseDate: m.release_date,
-          matchScore:  score,
-          explanation: `Shares the atmosphere and DNA of ${fav.title}.`,
-        } satisfies EnrichedRecForPersona)),
-      })
+    // Score against the specific favorite's genre DNA
+    const favMovieDNA = computeMovieVibe({
+      id: fav.tmdbId,
+      genres: (fav.genreIds ?? []).map(id => ({ id, name: '' })),
+      runtime: null, vote_average: 7.5, vote_count: 500,
+      popularity: 50, release_date: '2010-01-01', original_language: 'en',
     })
-  )
+
+    const deduped = new Map<number, TMDbMovie>()
+    for (const m of candidates) {
+      if (
+        !seenIds.has(m.id) && m.poster_path && m.vote_count >= 80 &&
+        isCandidateAllowed(m, preferenceProfile)
+      )
+        deduped.set(m.id, m)
+    }
+
+    const scoredForFav = [...deduped.values()]
+      .map(m => {
+        const movieDNA = computeMovieVibe({
+          id: m.id,
+          genres: (m.genre_ids ?? []).map(id => ({ id, name: '' })),
+          runtime: null, vote_average: m.vote_average, vote_count: m.vote_count,
+          popularity: m.popularity, release_date: m.release_date, original_language: m.original_language,
+        })
+        // Score = similarity to the specific favorite's DNA
+        const diff  = Object.keys(favMovieDNA).reduce(
+          (s, k) => s + Math.abs(movieDNA[k as keyof DNAScores] - favMovieDNA[k as keyof DNAScores]), 0
+        )
+        const preferencePts = preferenceScoreAdjustment(m, preferenceProfile, {
+          movieDNA,
+          sourceStrength: 0.9,
+        })
+        const score = Math.max(0, Math.min(100, Math.round(100 - diff * 7 + preferencePts)))
+        return { m, score, movieDNA }
+      })
+      .filter(x => x.score >= 50)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 5)
+
+    if (scoredForFav.length < 3) continue  // skip thin personas
+
+    personas.push({
+      id:          `like-${fav.tmdbId}`,
+      title:       `Movies That Feel Like ${fav.title}`,
+      icon:        '🎬',
+      description: `Recommendations with a similar cinematic DNA to ${fav.title}`,
+      movies:      scoredForFav.map(({ m, score }) => ({
+        tmdbId:      m.id,
+        title:       m.title,
+        posterPath:  m.poster_path,
+        releaseDate: m.release_date,
+        matchScore:  score,
+        explanation: `Shares the atmosphere and DNA of ${fav.title}.`,
+      } satisfies EnrichedRecForPersona)),
+    })
+  }
 
   // ── Persona type B: Top DNA trait persona ─────────────────────────────────
   // Find the user's single strongest DNA dimension and build a trait-driven persona
@@ -150,32 +156,30 @@ export async function getRecPersonas(userId: string): Promise<RecPersona[]> {
     // Collect all already-scored candidates across favorite pools
     const allCandidates = new Map<number, { movie: TMDbMovie; traitScore: number }>()
 
-    await Promise.allSettled(
-      top3Favs.map(async fav => {
-        const res = await getMovieRecommendations(fav.tmdbId).catch(() => ({ results: [] }))
-        for (const m of res.results) {
-          if (
-            seenIds.has(m.id) || !m.poster_path || m.vote_count < 80 ||
-            !isCandidateAllowed(m, preferenceProfile)
-          ) continue
-          if (allCandidates.has(m.id)) continue
-          const movieDNA = computeMovieVibe({
-            id: m.id,
-            genres: (m.genre_ids ?? []).map(id => ({ id, name: '' })),
-            runtime: null, vote_average: m.vote_average, vote_count: m.vote_count,
-            popularity: m.popularity, release_date: m.release_date, original_language: m.original_language,
-          })
-          const preferencePts = preferenceScoreAdjustment(m, preferenceProfile, {
-            movieDNA,
-            sourceStrength: 0.75,
-          })
-          allCandidates.set(m.id, {
-            movie: m,
-            traitScore: Math.max(0, Math.min(10, movieDNA[topTrait] + preferencePts / 10)),
-          })
-        }
-      })
-    )
+    // The trait shelf uses the same favorite recommendation results fetched above.
+    for (const { recommendations } of favoritePools) {
+      for (const m of recommendations) {
+        if (
+          seenIds.has(m.id) || !m.poster_path || m.vote_count < 80 ||
+          !isCandidateAllowed(m, preferenceProfile)
+        ) continue
+        if (allCandidates.has(m.id)) continue
+        const movieDNA = computeMovieVibe({
+          id: m.id,
+          genres: (m.genre_ids ?? []).map(id => ({ id, name: '' })),
+          runtime: null, vote_average: m.vote_average, vote_count: m.vote_count,
+          popularity: m.popularity, release_date: m.release_date, original_language: m.original_language,
+        })
+        const preferencePts = preferenceScoreAdjustment(m, preferenceProfile, {
+          movieDNA,
+          sourceStrength: 0.75,
+        })
+        allCandidates.set(m.id, {
+          movie: m,
+          traitScore: Math.max(0, Math.min(10, movieDNA[topTrait] + preferencePts / 10)),
+        })
+      }
+    }
 
     const traitMovies = [...allCandidates.values()]
       .filter(x => x.traitScore >= 6.5)

@@ -54,7 +54,6 @@ export async function awardXP(
 // ─── Get user XP + level ──────────────────────────────────────────────────────
 
 export async function getUserXP(userId: string): Promise<XPLevel> {
-  const events = await prisma.xPEvent.findMany({ where: { userId }, select: { amount: true } })
-  const total  = events.reduce((sum, e) => sum + e.amount, 0)
-  return getLevelFromXP(total)
+  const { _sum } = await prisma.xPEvent.aggregate({ where: { userId }, _sum: { amount: true } })
+  return getLevelFromXP(_sum.amount ?? 0)
 }

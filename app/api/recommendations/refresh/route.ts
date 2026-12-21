@@ -18,8 +18,8 @@ export async function POST(req: NextRequest) {
 
   try {
     const count = await generateRecommendations(myId)
-    await notifyRecsRefreshed(myId, typeof count === 'number' ? count : 0)
-    return NextResponse.json({ ok: true, count: count ?? 0 })
+    if (count > 0) await notifyRecsRefreshed(myId, count)
+    return NextResponse.json({ ok: true, count })
   } catch (error) {
     console.error('[recommendations/refresh]', error)
     return NextResponse.json({ error: 'Failed to refresh recommendations.' }, { status: 500 })

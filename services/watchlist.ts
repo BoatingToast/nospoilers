@@ -41,7 +41,7 @@ export async function addToWatchlist(
     },
   })
 
-  await logActivity(userId, 'added_to_watchlist' as any, { movieTitle: movie.title, status })
+  await logActivity(userId, 'added_to_watchlist', { movieTitle: movie.title, status })
   await awardXP(userId, 5, 'added_to_watchlist', { movieTitle: movie.title })
   await checkAndUpdateAchievements(userId, 'added_to_watchlist')
 
@@ -106,7 +106,7 @@ export async function updateWatchlistItem(
   if (nextStatus === 'watched' && existing.status !== 'watched') {
     await awardXP(userId, 25, 'watched_movie', { movieTitle: existing.title ?? item.title })
     await checkAndUpdateAchievements(userId, 'watched_movie')
-    await logActivity(userId, 'watched_movie' as any, { movieTitle: existing.title ?? item.title, tmdbId })
+    await logActivity(userId, 'watched_movie', { movieTitle: existing.title ?? item.title, tmdbId })
   }
 
   return toData(item)
@@ -115,7 +115,7 @@ export async function updateWatchlistItem(
 // ─── Remove ───────────────────────────────────────────────────────────────────
 
 export async function removeFromWatchlist(userId: string, tmdbId: number): Promise<void> {
-  await prisma.watchlistItem.delete({ where: { userId_tmdbId: { userId, tmdbId } } })
+  await prisma.watchlistItem.deleteMany({ where: { userId, tmdbId } })
 }
 
 // ─── Fetch ────────────────────────────────────────────────────────────────────
@@ -148,13 +148,16 @@ export async function getWatchlistItem(userId: string, tmdbId: number) {
 // ─── Stats ────────────────────────────────────────────────────────────────────
 
 export async function getWatchlistStats(userId: string) {
-  const [total, watched, watching, wantToWatch] = await Promise.all([
-    prisma.watchlistItem.count({ where: { userId } }),
-    prisma.watchlistItem.count({ where: { userId, status: 'watched' } }),
-    prisma.watchlistItem.count({ where: { userId, status: 'watching' } }),
-    prisma.watchlistItem.count({ where: { userId, status: 'want_to_watch' } }),
-  ])
-  return { total, watched, watching, wantToWatch }
+  const groups = await prisma.watchlistItem.groupBy({
+    by: ['status'], where: { userId }, _count: { _all: true },
+  })
+  const counts = new Map(groups.map(group => [group.status, group._count._all]))
+  return {
+    total: groups.reduce((sum, group) => sum + group._count._all, 0),
+    watched: counts.get('watched') ?? 0,
+    watching: counts.get('watching') ?? 0,
+    wantToWatch: counts.get('want_to_watch') ?? 0,
+  }
 }
 
 // ─── Helper ───────────────────────────────────────────────────────────────────

@@ -1,3 +1,4 @@
+import { boundedInteger } from '@/lib/request-limits'
 /**
  * GET /api/spoiler-zones/popular
  *
@@ -10,7 +11,7 @@ import { prisma }       from '@/lib/db'
 
 export async function GET(req: Request) {
   const url   = new URL(req.url)
-  const limit = Math.min(parseInt(url.searchParams.get('limit') ?? '24', 10), 50)
+  const limit = boundedInteger(url.searchParams.get('limit'), 24, 50)
 
   const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000)
 
@@ -19,6 +20,7 @@ export async function GET(req: Request) {
     by:      ['tmdbId'],
     where:   { isDeleted: false, createdAt: { gte: sevenDaysAgo } },
     _count:  { id: true },
+    _max: { createdAt: true },
     orderBy: { _count: { id: 'desc' } },
     take:    limit * 2,   // fetch more to merge with member counts
   })
@@ -28,36 +30,20 @@ export async function GET(req: Request) {
   const tmdbIds = recentActivity.map(r => r.tmdbId)
 
   // Batch: member counts + last message time + movie info (from any membership row)
-  const [memberCounts, latestMessages, movieInfo] = await Promise.all([
+  const [memberCounts, movieInfo] = await Promise.all([
     prisma.spoilerZoneMembership.groupBy({
-      by:    ['tmdbId'],
-      where: { tmdbId: { in: tmdbIds } },
-      _count: { id: true },
+      by: ['tmdbId'], where: { tmdbId: { in: tmdbIds } }, _count: { id: true },
     }),
-    Promise.all(
-      tmdbIds.map(id =>
-        prisma.spoilerZoneMessage.findFirst({
-          where:   { tmdbId: id, isDeleted: false },
-          orderBy: { createdAt: 'desc' },
-          select:  { createdAt: true },
-        }).then(m => ({ tmdbId: id, createdAt: m?.createdAt ?? null })),
-      ),
-    ),
-    // Grab movie title + poster from the first membership record for each tmdbId
-    Promise.all(
-      tmdbIds.map(id =>
-        prisma.spoilerZoneMembership.findFirst({
-          where:  { tmdbId: id },
-          select: { movieTitle: true, moviePoster: true },
-        }).then(m => ({ tmdbId: id, movieTitle: m?.movieTitle ?? '', moviePoster: m?.moviePoster ?? null })),
-      ),
-    ),
+    prisma.$queryRaw<Array<{ tmdbId: number; movieTitle: string; moviePoster: string | null }>>`
+      SELECT DISTINCT ON ("tmdbId") "tmdbId", "movieTitle", "moviePoster"
+      FROM "SpoilerZoneMembership"
+      WHERE "tmdbId" = ANY(${tmdbIds}::int[])
+      ORDER BY "tmdbId", "createdAt", id
+    `,
   ])
-
-  const memberMap  = new Map(memberCounts.map(r  => [r.tmdbId, r._count.id]))
-  const latestMap  = new Map(latestMessages.map(r => [r.tmdbId, r.createdAt]))
-  const movieMap   = new Map(movieInfo.map(r => [r.tmdbId, r]))
-  const activityMap= new Map(recentActivity.map(r => [r.tmdbId, r._count.id]))
+  const memberMap = new Map(memberCounts.map(row => [row.tmdbId, row._count.id]))
+  const movieMap = new Map(movieInfo.map(row => [row.tmdbId, row]))
+  const activityMap = new Map(recentActivity.map(row => [row.tmdbId, row]))
 
   const thirtyMinutesAgo = new Date(Date.now() - 30 * 60 * 1000)
 
@@ -65,13 +51,13 @@ export async function GET(req: Request) {
     .map(id => {
       const movie = movieMap.get(id)
       if (!movie?.movieTitle) return null
-      const lastActivityDate = latestMap.get(id)
+      const lastActivityDate = activityMap.get(id)?._max.createdAt
       return {
         tmdbId:       id,
         movieTitle:   movie.movieTitle,
         moviePoster:  movie.moviePoster,
         memberCount:  memberMap.get(id)   ?? 0,
-        weeklyMessages: activityMap.get(id) ?? 0,
+        weeklyMessages: activityMap.get(id)?._count.id ?? 0,
         lastActivity: lastActivityDate?.toISOString() ?? null,
         isActive:     lastActivityDate ? lastActivityDate >= thirtyMinutesAgo : false,
       }

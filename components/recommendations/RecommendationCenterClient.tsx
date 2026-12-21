@@ -198,7 +198,7 @@ export default function RecommendationCenterClient() {
   }, [activeMood, recRequest])
 
   const handleMoodApply = useCallback((mood: RecommendationMood) => {
-    setActiveMood(mood)
+    setActiveMood(previous => previous.intensity === mood.intensity && previous.runtime === mood.runtime && previous.adventure === mood.adventure ? previous : mood)
   }, [])
 
   useEffect(() => {

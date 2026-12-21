@@ -1,3 +1,4 @@
+import { boundedInteger } from '@/lib/request-limits'
 import { NextRequest, NextResponse } from 'next/server'
 import { getServerSession }          from 'next-auth'
 import { authOptions }               from '@/lib/auth'
@@ -20,7 +21,7 @@ export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url)
   const mine  = searchParams.get('mine') === 'true'
   const tab   = searchParams.get('tab')
-  const limit = Math.min(parseInt(searchParams.get('limit') ?? '24', 10), 48)
+  const limit = boundedInteger(searchParams.get('limit'), 24, 48)
 
   if (mine) {
     if (!uid) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })

@@ -22,12 +22,13 @@ import {
   getMovieSimilar,
   getMoviesByGenre,
   getTopRatedMovies,
-  getMovieById,
+  getMovieRuntime,
 } from './tmdb'
 import { computeMovieVibe } from './movie-vibe'
 import {
   buildGenreAffinities,
   pickDiverseRecommendations,
+  selectRuntimeShortlist,
   scoreGenreAffinity,
   selectPositiveRatingAnchors,
   type GenreAffinity,
@@ -290,6 +291,10 @@ export async function getCuratedRecs(
     ]),
   ])
 
+  if ([...recResults, ...similarResults, ...genreResults, ...classicPageResults].every(result => result.status === 'rejected')) {
+    throw new Error('Recommendation catalog unavailable')
+  }
+
   // Deduplicate all candidates into a flat map keyed by tmdbId
   const allMovies = new Map<number, { movie: TMDbMovie; sources: RecommendationAnchor[] }>()
 
@@ -350,16 +355,28 @@ export async function getCuratedRecs(
       isCandidateAllowed(m, preferenceProfile, { allowClassics: true })
     )
 
-  // TMDb list responses omit runtime. Hydrate a bounded shortlist only when
-  // permanent taste or tonight's mood explicitly cares about movie length.
+  // Runtime is an optional ranking signal. Spend at most 12 detail lookups
+  // across a deduplicated shortlist, with some room for classic candidates.
+  const runtimes = new Map<number, number>()
+  for (const movie of [...[...allMovies.values()].map(entry => entry.movie), ...classicPool]) {
+    if (movie.runtime && movie.runtime > 0) runtimes.set(movie.id, movie.runtime)
+  }
   if (preferenceProfile.runtimePreference !== null || (mood && mood.runtime !== 5)) {
-    const runtimeCandidates = [
-      ...[...allMovies.values()]
+    const runtimeCandidates = selectRuntimeShortlist(
+      [...allMovies.values()]
         .sort((a, b) => b.sources.length - a.sources.length || b.movie.popularity - a.movie.popularity)
         .map(entry => entry.movie),
-      ...classicPool,
-    ].slice(0, 40)
-    await hydrateRuntimes(runtimeCandidates)
+      classicPool,
+    )
+    await Promise.allSettled(runtimeCandidates.map(async movie => {
+      const runtime = await getMovieRuntime(movie.id)
+      if (runtime !== null) runtimes.set(movie.id, runtime)
+    }))
+  }
+  // Never mutate a shared TMDb catalog result when enriching a user's picks.
+  const withRuntime = (movie: TMDbMovie): TMDbMovie => {
+    const runtime = runtimes.get(movie.id)
+    return runtime === undefined ? movie : { ...movie, runtime }
   }
 
   // ── 4. Score every candidate ──────────────────────────────────────────────
@@ -367,7 +384,7 @@ export async function getCuratedRecs(
 
   for (const [, { movie, sources }] of allMovies) {
     const enriched = scoreMovie({
-      movie,
+      movie: withRuntime(movie),
       sources,
       favorites,
       userDNA,
@@ -384,7 +401,7 @@ export async function getCuratedRecs(
   const scoredClassics: EnrichedRec[] = []
   for (const movie of classicPool) {
     const enriched = scoreMovie({
-      movie,
+      movie: withRuntime(movie),
       sources: [],
       favorites,
       userDNA,
@@ -747,20 +764,4 @@ function extractDNA(p: {
 function neutralDNA(): DNAScores {
   return { suspenseScore: 5, emotionalImpactScore: 5, complexityScore: 5,
            humorScore: 5, realismScore: 5, actionScore: 5, darknessScore: 5 }
-}
-
-async function hydrateRuntimes(movies: TMDbMovie[]): Promise<void> {
-  let nextIndex = 0
-  const workers = Array.from({ length: Math.min(6, movies.length) }, async () => {
-    while (nextIndex < movies.length) {
-      const movie = movies[nextIndex++]
-      try {
-        const detail = await getMovieById(movie.id)
-        movie.runtime = detail.runtime
-      } catch {
-        // Runtime is a soft preference signal; keep the candidate on failure.
-      }
-    }
-  })
-  await Promise.all(workers)
 }

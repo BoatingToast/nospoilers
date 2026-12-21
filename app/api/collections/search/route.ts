@@ -1,3 +1,4 @@
+import { boundedInteger } from '@/lib/request-limits'
 import { NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
@@ -9,7 +10,7 @@ export async function GET(req: Request) {
   const { searchParams } = new URL(req.url)
   const q           = searchParams.get('q')           ?? ''
   const suggestions = searchParams.get('suggestions') === 'true'
-  const limit       = Math.min(parseInt(searchParams.get('limit') ?? '24', 10), 48)
+  const limit       = boundedInteger(searchParams.get('limit'), 24, 48)
 
   if (!q.trim()) return NextResponse.json(suggestions ? [] : [])
 

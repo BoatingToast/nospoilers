@@ -42,6 +42,8 @@ Open `.env` and fill in:
 | `TMDB_API_KEY` | From your TMDb account settings |
 | `TMDB_ACCESS_TOKEN` | Read Access Token from TMDb (preferred over API key) |
 | `OPENAI_API_KEY` | Optional, server-only; enables model-assisted evidence selection for Lumi and Where Was I? |
+| `OPENAI_DAILY_REQUEST_LIMIT` | Shared maximum provider requests per 24-hour window (default 10,000) |
+| `OPENAI_MAX_CONCURRENT_REQUESTS` | Per-instance simultaneous provider requests (default 4) |
 | `WHERE_WAS_I_MODEL` | Optional Responses API model for evidence selection; defaults to `gpt-4o-mini` |
 | `WHERE_WAS_I_INPUT_COST_PER_MILLION` | Optional current input-token price for answer cost telemetry |
 | `WHERE_WAS_I_OUTPUT_COST_PER_MILLION` | Optional current output-token price for answer cost telemetry |
@@ -83,7 +85,9 @@ npm run db:deploy
 npm run dev
 ```
 
-Open http://localhost:3000
+Open http://localhost:3000. Run `npm run check:backend` or check `/api/health` for database readiness if sign-in or other member functionality is unavailable.
+
+See [the backend scaling and reliability audit](docs/backend-audit.md) for deployment checks, connection pooling, AI request limits, and the remaining scale-out work.
 
 ### Where Was I? demo
 

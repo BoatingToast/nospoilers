@@ -177,3 +177,23 @@ export function pickDiverseRecommendations<
 
   return selected
 }
+
+/** Choose a small, unique metadata shortlist and reserve some slots for classics. */
+export function selectRuntimeShortlist<T extends { id: number; runtime?: number | null }>(
+  general: T[],
+  classics: T[],
+): T[] {
+  const limit = 12
+  const selected = new Map<number, T>()
+  const knownRuntime = new Set([...general, ...classics].filter(movie => (movie.runtime ?? 0) > 0).map(movie => movie.id))
+  function add(movies: T[], cap: number) {
+    for (const movie of movies) {
+      if (selected.size >= cap) break
+      if (!knownRuntime.has(movie.id)) selected.set(movie.id, movie)
+    }
+  }
+  add(general, limit - 3)
+  add(classics, limit)
+  add(general, limit)
+  return [...selected.values()]
+}

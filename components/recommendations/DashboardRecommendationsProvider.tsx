@@ -27,28 +27,28 @@ export default function DashboardRecommendationsProvider({ children }: { childre
   const [requestVersion, setRequestVersion] = useState(0)
 
   useEffect(() => {
-    let active = true
+    const controller = new AbortController()
 
     setLoading(true)
     setLoadError(false)
 
-    fetch('/api/curated-recs')
+    fetch('/api/curated-recs', { signal: controller.signal, cache: 'no-store' })
       .then(response => {
         if (!response.ok) throw new Error('Recommendation request failed')
         return response.json() as Promise<CuratedRecGroups>
       })
       .then(data => {
-        if (active) setGroups(data)
+        if (!controller.signal.aborted) setGroups(data)
       })
       .catch(() => {
-        if (active) setLoadError(true)
+        if (!controller.signal.aborted) setLoadError(true)
       })
       .finally(() => {
-        if (active) setLoading(false)
+        if (!controller.signal.aborted) setLoading(false)
       })
 
     return () => {
-      active = false
+      controller.abort()
     }
   }, [requestVersion])
 

@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/db'
 import { recalcTasteProfile } from '@/services/ratings'
 import { generateRecommendations } from '@/services/recommendations'
@@ -36,30 +37,37 @@ export async function commitTasteImport(userId: string, batchId: string, selecti
   if (selected.length === 0) throw new Error('Select at least one matched movie to import.')
 
   const ids = selected.map(entry => entry.movie.tmdbId)
-  const [existingWatchlist, existingRatings] = await Promise.all([
-    prisma.watchlistItem.findMany({ where: { userId, tmdbId: { in: ids } } }),
-    // Select only the fields the importer consumes. This keeps imports resilient
-    // to legacy MovieRating columns that may differ across deployed databases.
-    prisma.movieRating.findMany({
-      where: { userId, tmdbId: { in: ids } },
-      select: { tmdbId: true, review: true },
-    }),
-  ])
-  const watchlistById = new Map(existingWatchlist.map(item => [item.tmdbId, item]))
-  const ratingById = new Map(existingRatings.map(item => [item.tmdbId, item]))
-
   let ratings = 0
   let watched = 0
   let watchlist = 0
   let reviews = 0
 
   await prisma.$transaction(async tx => {
+    // Claim this batch atomically, and roll the claim back on any failed write.
+    const claim = await tx.importBatch.updateMany({
+      where: { id: batchId, userId, status: 'previewed' },
+      data: { status: 'completed' },
+    })
+    if (claim.count !== 1) throw new Error('This import has already been completed.')
+
+    const [existingWatchlist, existingRatings] = await Promise.all([
+      tx.watchlistItem.findMany({ where: { userId, tmdbId: { in: ids } } }),
+      // Select only the fields the importer consumes. This keeps imports resilient
+      // to legacy MovieRating columns that may differ across deployed databases.
+      tx.movieRating.findMany({
+        where: { userId, tmdbId: { in: ids } },
+        select: { tmdbId: true, review: true },
+      }),
+    ])
+    const watchlistById = new Map(existingWatchlist.map(item => [item.tmdbId, item]))
+    const ratingById = new Map(existingRatings.map(item => [item.tmdbId, item]))
+
     for (const { item, movie } of selected) {
       const currentWatch = watchlistById.get(movie.tmdbId)
       const currentRating = ratingById.get(movie.tmdbId)
       const shouldBeWatched = item.watched || currentWatch?.status === 'watched'
       const importedWatchedAt = safeDate(item.watchedDate)
-      const status = shouldBeWatched ? 'watched' : 'want_to_watch'
+      const status = shouldBeWatched ? 'watched' : currentWatch?.status ?? 'want_to_watch'
       const preserveReviewAsNote = item.review && item.ratingScore === null ? item.review : null
 
       if (item.watched || item.watchlist || item.ratingScore !== null || item.review) {
@@ -136,10 +144,10 @@ export async function commitTasteImport(userId: string, batchId: string, selecti
         status: 'completed',
         completedAt: new Date(),
         summary: { imported: selected.length, ratings, watched, watchlist, reviews },
-        payload: { ...payload, committedSelections: selections } as any,
+        payload: { ...payload, committedSelections: selections } as unknown as Prisma.InputJsonValue,
       },
     })
-  })
+  }, { timeout: 30_000 })
 
   let refreshWarning: string | null = null
   try {

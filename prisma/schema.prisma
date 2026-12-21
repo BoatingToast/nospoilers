@@ -325,6 +325,7 @@ model OnboardingMovie {
 
   @@unique([userId, tmdbId])
   @@index([userId])
+  @@index([tmdbId, userId])
 }
 
 model UserPreferences {
@@ -420,6 +421,8 @@ model UserFollow {
   @@unique([followerId, followingId])
   @@index([followerId])
   @@index([followingId])
+  @@index([followerId, createdAt(sort: Desc), id(sort: Desc)])
+  @@index([followingId, createdAt(sort: Desc), id(sort: Desc)])
 }
 
 model TasteCompatibility {
@@ -447,6 +450,7 @@ model ActivityEvent {
   createdAt DateTime @default(now())
 
   @@index([userId, createdAt(sort: Desc)])
+  @@index([userId, createdAt(sort: Desc), id(sort: Desc)])
 }
 
 model WrappedStats {
@@ -537,7 +541,7 @@ model UploadedMovie {
   // Merged automatic and creator-supplied viewing options for the selected region.
   watchProviders   Json      @default("[]")
   watchRegion      String    @default("US") @db.VarChar(2)
-  status           String    @default("uploading") // uploading | ready
+  status           String    @default("uploading") // uploading | ready | deleting
   uploadedAt       DateTime?
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
@@ -547,6 +551,7 @@ model UploadedMovie {
   @@index([userId, createdAt(sort: Desc)])
   @@index([status, uploadedAt(sort: Desc)])
   @@index([tmdbId])
+  @@index([status, createdAt])
 }
 
 // Scheduled, shared screenings of creator-owned uploads.
@@ -621,6 +626,7 @@ model Collection {
   @@index([userId])
   @@index([isPublic, createdAt(sort: Desc)])
   @@index([isPublic, updatedAt(sort: Desc)])
+  @@index([userId, updatedAt(sort: Desc)])
 }
 
 // ─── Phase 7: Collection Community ───────────────────────────────────────────
@@ -638,6 +644,7 @@ model CollectionVote {
   @@unique([userId, collectionId])
   @@index([collectionId])
   @@index([userId])
+  @@index([collectionId, voteType])
 }
 
 model CollectionAnalytics {
@@ -669,6 +676,8 @@ model CollectionMovie {
 
   @@unique([collectionId, tmdbId])
   @@index([collectionId])
+  @@index([tmdbId, collectionId])
+  @@index([collectionId, addedAt])
 }
 
 // Achievements (definitions live in code; only progress is stored)
@@ -746,6 +755,8 @@ model MovieRating {
   @@index([userId, score(sort: Desc)])
   @@index([userId, createdAt(sort: Desc)])
   @@index([tmdbId])
+  @@index([userId, score(sort: Desc), createdAt(sort: Desc), id(sort: Desc)])
+  @@index([userId, createdAt(sort: Desc), id(sort: Desc)])
 }
 
 // Shared, database-backed request budgets work across serverless instances.
@@ -787,6 +798,8 @@ model Friendship {
   @@unique([userAId, userBId])
   @@index([userAId])
   @@index([userBId])
+  @@index([userAId, createdAt(sort: Desc), id(sort: Desc)])
+  @@index([userBId, createdAt(sort: Desc), id(sort: Desc)])
 }
 
 model UserPrivacy {
@@ -918,6 +931,9 @@ model SpoilerZoneMessage {
   @@index([tmdbId, spoilerLevel])
   @@index([parentId])
   @@index([userId])
+  @@index([tmdbId, parentId, spoilerLevel, isDeleted, isPinned, createdAt(sort: Desc), id(sort: Desc)], map: "sz_message_feed_idx")
+  @@index([tmdbId, parentId, spoilerLevel, isDeleted, isPinned, voteScore(sort: Desc), createdAt(sort: Desc), id(sort: Desc)], map: "sz_message_top_idx")
+  @@index([isDeleted, createdAt(sort: Desc), tmdbId], map: "sz_message_recent_idx")
 }
 
 model SpoilerZoneMembership {
@@ -938,6 +954,7 @@ model SpoilerZoneMembership {
   @@index([tmdbId])
   @@index([userId, createdAt(sort: Desc)])
   @@index([userId, pinned])
+  @@index([tmdbId, createdAt, id])
 }
 
 model SpoilerZoneReaction {
@@ -979,6 +996,7 @@ model RecommendationFeedback {
   createdAt        DateTime       @default(now())
 
   @@index([userId])
+  @@index([userId, createdAt(sort: Desc)])
 }
 
 // ─── Social: Notifications ────────────────────────────────────────────────────
@@ -1234,6 +1252,6 @@ model ResumeAnswerCache {
   estimatedCostMicros Int?
   createdAt           DateTime         @default(now())
 
-  @@unique([userId, titleId, checkpointId, sourceVersion, questionHash])
+  @@unique([userId, titleId, checkpointId, sourceVersion, questionHash], map: "ResumeAnswerCache_userId_titleId_checkpointId_sourceVersion_que")
   @@index([userId, titleId, createdAt(sort: Desc)])
 }

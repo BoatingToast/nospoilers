@@ -18,7 +18,7 @@ export interface RateLimitResult {
 }
 
 function digestIdentifier(scope: string, identifier: string): string {
-  const pepper = process.env.NEXTAUTH_SECRET || 'nospoilers-rate-limit'
+  const pepper = process.env.NEXTAUTH_SECRET || process.env.AUTH_SECRET || 'nospoilers-rate-limit'
   const digest = createHmac('sha256', pepper)
     .update(`${scope}:${identifier.slice(0, 256)}`)
     .digest('hex')
@@ -43,6 +43,7 @@ export async function consumeRateLimit(
     ON CONFLICT ("key") DO UPDATE SET
       "count" = CASE
         WHEN "RateLimitBucket"."windowStart" <= ${staleBefore} THEN 1
+        WHEN "RateLimitBucket"."count" >= ${policy.limit + 1} THEN ${policy.limit + 1}
         ELSE "RateLimitBucket"."count" + 1
       END,
       "windowStart" = CASE
@@ -60,14 +61,6 @@ export async function consumeRateLimit(
   const count = bucket?.count ?? policy.limit + 1
   const windowStart = bucket?.windowStart ?? now
   const resetAt = new Date(windowStart.getTime() + policy.windowMs)
-
-  // Occasionally clean up without making every new identifier pay for a scan.
-  // The authenticated daily cleanup route provides the deterministic fallback.
-  if (count === 1 && key.endsWith('00')) {
-    await prisma.rateLimitBucket.deleteMany({
-      where: { key: { not: key }, expiresAt: { lt: now } },
-    }).catch(() => undefined)
-  }
 
   return {
     allowed: count <= policy.limit,
@@ -105,7 +98,7 @@ export async function enforceRateLimit(
   } catch (error) {
     // A limiter outage must not become an application-wide outage. CI verifies
     // the table exists; runtime database failures are logged and fail open.
-    console.error(`[rate-limit:${policy.scope}]`, error)
+    console.error(`[rate-limit:${policy.scope}]`, error instanceof Error ? error.name : 'Unknown error')
     return null
   }
 }

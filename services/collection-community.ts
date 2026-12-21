@@ -6,6 +6,7 @@ import type { EnrichedCollectionData, VoteType, CreatorAnalytics, CollectionSugg
 function buildInclude(userId?: string) {
   return {
     analytics: true,
+    _count: { select: { movies: true } },
     movies:    { take: 5, orderBy: { addedAt: 'asc' as const } },
     user:      { select: { username: true } },
     ...(userId ? { votes: { where: { userId } } } : {}),
@@ -100,15 +101,8 @@ export async function getFollowingCollections(
   userId: string,
   limit  = 24,
 ): Promise<EnrichedCollectionData[]> {
-  const following = await prisma.userFollow.findMany({
-    where:  { followerId: userId },
-    select: { followingId: true },
-  })
-  const followingIds = following.map(f => f.followingId)
-  if (followingIds.length === 0) return []
-
   const rows = await prisma.collection.findMany({
-    where:   { isPublic: true, userId: { in: followingIds } },
+    where: { isPublic: true, user: { followers: { some: { followerId: userId } } } },
     include: buildInclude(userId),
     orderBy: { updatedAt: 'desc' },
     take:    limit,
@@ -123,15 +117,12 @@ export async function getMostMoviesCollections(
   limit  = 24,
 ): Promise<EnrichedCollectionData[]> {
   const rows = await prisma.collection.findMany({
-    where:   { isPublic: true },
+    where: { isPublic: true },
     include: buildInclude(userId),
-    orderBy: { updatedAt: 'desc' },
-    take:    limit * 3,
+    orderBy: [{ movies: { _count: 'desc' } }, { updatedAt: 'desc' }, { id: 'desc' }],
+    take: limit,
   })
-  return rows
-    .sort((a, b) => b.movies.length - a.movies.length)
-    .slice(0, limit)
-    .map(r => toEnriched(r, userId))
+  return rows.map(row => toEnriched(row, userId))
 }
 
 // ─── Search ───────────────────────────────────────────────────────────────────
@@ -305,6 +296,7 @@ type CollectionRow = {
     views:           number
     saves:           number
   } | null
+  _count?: { movies: number }
   votes?: { voteType: string }[]
 }
 
@@ -321,7 +313,7 @@ export function toEnriched(
     description:     c.description,
     coverPath:       c.coverPath ?? c.movies[0]?.posterPath ?? null,
     isPublic:        c.isPublic,
-    movieCount:      c.movies.length,
+    movieCount:      c._count?.movies ?? c.movies.length,
     movies:          c.movies.map(m => ({
       id:          m.id,
       tmdbId:      m.tmdbId,

@@ -32,6 +32,7 @@ jobs:
       NEXTAUTH_URL: http://127.0.0.1:3000
       NEXTAUTH_SECRET: ci-only-nextauth-secret
       TMDB_API_KEY: ci-fixture-key
+      TMDB_BASE_URL: http://127.0.0.1:4100/3
       NEXT_PUBLIC_SUPABASE_URL: https://example.supabase.co
       NEXT_PUBLIC_SUPABASE_ANON_KEY: ci-only-anon-key
       SUPABASE_SERVICE_ROLE_KEY: ci-only-service-key
@@ -46,7 +47,38 @@ jobs:
       - run: npm ci
       - run: npm audit --audit-level=high
       - run: npm run db:deploy
+      - run: npm exec -- prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --exit-code
       - run: npm run lint
       - run: npm run typecheck
       - run: npm run test:unit
-      - run: npm run build
+      - uses: actions/cache@v4
+        with:
+          path: .next/cache
+          key: ${{ runner.os }}-nextjs-${{ hashFiles('package-lock.json') }}-${{ hashFiles('app/**', 'components/**', 'lib/**', 'services/**', 'prisma/schema.prisma', 'next.config.ts', 'instrumentation.ts') }}
+          restore-keys: ${{ runner.os }}-nextjs-${{ hashFiles('package-lock.json') }}-
+      - name: Build and exercise production backend
+        run: |
+          node e2e/support/mock-tmdb-server.mjs --port 4100 > /tmp/tmdb-fixture.log 2>&1 &
+          fixture_pid=$!
+          trap 'kill "$fixture_pid" ${server_pid:+"$server_pid"} 2>/dev/null || true' EXIT
+          for attempt in {1..30}; do
+            if curl --fail --silent http://127.0.0.1:4100/health; then break; fi
+            sleep 1
+          done
+          npm run build
+          npm run start -- --hostname 127.0.0.1 --port 3000 > /tmp/nospoilers-server.log 2>&1 &
+          server_pid=$!
+          for attempt in {1..60}; do
+            if curl --fail --silent http://127.0.0.1:3000/api/health; then break; fi
+            sleep 1
+          done
+          npm run test:backend:integration
+      - name: Upload backend logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-ci-logs
+          path: |
+            /tmp/nospoilers-server.log
+            /tmp/tmdb-fixture.log
+          if-no-files-found: ignore

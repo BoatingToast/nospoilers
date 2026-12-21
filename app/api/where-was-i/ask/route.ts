@@ -25,7 +25,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Invalid JSON body.' }, { status: 400 })
   }
 
-  if (typeof body.titleSlug !== 'string' || body.titleSlug.length > 120 ||
+  if (!body || typeof body.titleSlug !== 'string' || body.titleSlug.length > 120 ||
       typeof body.question !== 'string' || !body.question.trim() || body.question.length > 500 ||
       (body.characterId !== undefined && (typeof body.characterId !== 'string' || body.characterId.length > 160))) {
     return NextResponse.json({ error: 'Provide a valid question of 500 characters or fewer.' }, { status: 400 })

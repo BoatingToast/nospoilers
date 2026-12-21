@@ -66,6 +66,7 @@ async function readStoredMovieHeader(signedUrl: string): Promise<Uint8Array> {
   const response = await fetch(signedUrl, {
     headers: { Range: 'bytes=0-31' },
     cache: 'no-store',
+    signal: AbortSignal.timeout(8_000),
   })
   if (!response.ok || !response.body) {
     throw new Error(`Storage header check failed with ${response.status}`)
@@ -255,6 +256,8 @@ export async function PATCH(request: Request) {
       })
     }
 
+    if (movie.status !== 'uploading') return NextResponse.json({ error: 'This upload has been cancelled or expired.' }, { status: 409 })
+
     const supabase = await ensureMovieUploadBucket()
     const { data: fileInfo, error: infoError } = await supabase.storage
       .from(MOVIE_UPLOAD_BUCKET)
@@ -277,26 +280,22 @@ export async function PATCH(request: Request) {
 
     const header = await readStoredMovieHeader(signedDownload.signedUrl)
     if (!hasValidMovieSignature(header, movie.mimeType)) {
-      await supabase.storage.from(MOVIE_UPLOAD_BUCKET).remove([movie.storagePath])
-      await prisma.uploadedMovie.delete({ where: { id: movie.id } })
+      await removePendingMovie(movie.id, movie.storagePath)
       return NextResponse.json(
         { error: 'The uploaded file is not a valid supported movie' },
         { status: 409 },
       )
     }
 
-    const readyMovie = await prisma.uploadedMovie.update({
-      where: { id: movie.id },
+    await prisma.uploadedMovie.updateMany({
+      where: { id: movie.id, userId: session.user.id, status: 'uploading' },
       data: { status: 'ready', uploadedAt: new Date() },
-      select: {
-        id: true,
-        title: true,
-        status: true,
-        tmdbId: true,
-        watchProviders: true,
-        watchRegion: true,
-      },
     })
+    const readyMovie = await prisma.uploadedMovie.findFirst({
+      where: { id: movie.id, userId: session.user.id, status: 'ready' },
+      select: { id: true, title: true, status: true, tmdbId: true, watchProviders: true, watchRegion: true },
+    })
+    if (!readyMovie) return NextResponse.json({ error: 'This upload has been cancelled or expired.' }, { status: 409 })
 
     return NextResponse.json({ movie: readyMovie })
   } catch (error) {
@@ -322,13 +321,22 @@ export async function DELETE(request: Request) {
     })
     if (!movie) return NextResponse.json({ ok: true })
 
-    const supabase = await ensureMovieUploadBucket()
-    await supabase.storage.from(MOVIE_UPLOAD_BUCKET).remove([movie.storagePath])
-    await prisma.uploadedMovie.delete({ where: { id: movie.id } })
+    await removePendingMovie(movie.id, movie.storagePath)
 
     return NextResponse.json({ ok: true })
   } catch (error) {
     console.error('[DELETE /api/movie-uploads]', error)
     return NextResponse.json({ error: 'Could not clean up the upload' }, { status: 500 })
   }
+}
+
+async function removePendingMovie(id: string, storagePath: string): Promise<void> {
+  const claim = await prisma.uploadedMovie.updateMany({
+    where: { id, status: 'uploading' }, data: { status: 'deleting' },
+  })
+  if (claim.count === 0) return
+  const supabase = await ensureMovieUploadBucket()
+  const { error } = await supabase.storage.from(MOVIE_UPLOAD_BUCKET).remove([storagePath])
+  if (error) throw error
+  await prisma.uploadedMovie.deleteMany({ where: { id, status: 'deleting' } })
 }

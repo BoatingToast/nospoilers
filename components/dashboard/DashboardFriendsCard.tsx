@@ -59,7 +59,7 @@ export default function DashboardFriendsCard() {
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
-    fetch('/api/friends')
+    fetch('/api/friends?limit=6')
       .then(r => r.ok ? r.json() : { friends: [] })
       .then((d: { friends: FriendRow[] }) => {
         setFriends(d.friends.slice(0, 6))
@@ -69,7 +69,7 @@ export default function DashboardFriendsCard() {
 
     // Refresh when a follow action happens on the same page (e.g. someone mutual-follows)
     const handler = () => {
-      fetch('/api/friends')
+      fetch('/api/friends?limit=6')
         .then(r => r.ok ? r.json() : { friends: [] })
         .then((d: { friends: FriendRow[] }) => setFriends(d.friends.slice(0, 6)))
         .catch(() => {})

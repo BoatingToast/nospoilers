@@ -4,7 +4,12 @@ import bcrypt from 'bcryptjs'
 import { prisma } from './db'
 import { consumeRateLimit } from './rate-limit'
 import { hasAdminAccess, isAdminEmail } from './admin-access'
+import { AUTH_SECRET } from './auth-secret'
+import { getClientIdentifier } from './rate-limit-key'
+
+const DUMMY_PASSWORD_HASH = '$2a$12$vqL2EVCQFHw3TCDLli5rZukLEKDXupsPT9I.6PBMNQJm3YqLGqWDK'
 export const authOptions: NextAuthOptions = {
+  secret: AUTH_SECRET,
   providers: [
     CredentialsProvider({
       name: 'credentials',
@@ -12,32 +17,41 @@ export const authOptions: NextAuthOptions = {
         email:    { label: 'Email',    type: 'email' },
         password: { label: 'Password', type: 'password' },
       },
-      async authorize(credentials) {
-        if (!credentials?.email || !credentials?.password) return null
+      async authorize(credentials, request) {
+        if (typeof credentials?.email !== 'string' || typeof credentials.password !== 'string') return null
+        const email = credentials.email.toLowerCase().trim()
+        const password = credentials.password
+        if (!email || email.length > 254 || !password || password.length > 1024) return null
 
-        const normalizedEmail = credentials.email.toLowerCase().trim()
         try {
+          const clientIdentifier = getClientIdentifier({ headers: new Headers(request.headers) })
+          if (clientIdentifier !== 'ip:unknown-client') {
+            const networkBudget = await consumeRateLimit({
+              scope: 'auth-login-network', identifier: clientIdentifier, limit: 60, windowMs: 15 * 60 * 1000,
+            })
+            if (!networkBudget.allowed) return null
+          }
           const budget = await consumeRateLimit({
-            scope: 'auth-login',
-            identifier: normalizedEmail,
-            limit: 10,
-            windowMs: 15 * 60 * 1000,
+            scope: 'auth-login', identifier: email, limit: 10, windowMs: 15 * 60 * 1000,
           })
           if (!budget.allowed) return null
+
+          const user = await prisma.user.findUnique({
+            where: { email },
+            select: { id: true, email: true, username: true, password: true, avatarUrl: true, onboardingCompleted: true, isAdmin: true },
+          })
+          // Perform comparable password work for unknown accounts.
+          const passwordMatch = await bcrypt.compare(password, user?.password ?? DUMMY_PASSWORD_HASH)
+          if (!user || !passwordMatch) return null
+
+          return {
+            id: user.id, email: user.email, name: user.username, image: user.avatarUrl,
+            onboardingCompleted: user.onboardingCompleted, isAdmin: hasAdminAccess(user),
+          }
         } catch (error) {
-          console.error('[rate-limit:auth-login]', error)
+          console.error('[auth-login] authentication unavailable', error instanceof Error ? error.name : 'Unknown error')
+          throw new Error('AuthenticationUnavailable')
         }
-
-        const user = await prisma.user.findUnique({
-          where: { email: normalizedEmail },
-        })
-
-        if (!user) return null
-
-        const passwordMatch = await bcrypt.compare(credentials.password, user.password)
-        if (!passwordMatch) return null
-
-        return { id: user.id, email: user.email, name: user.username, image: user.avatarUrl ?? null }
       },
     }),
   ],
@@ -50,35 +64,28 @@ export const authOptions: NextAuthOptions = {
     error:  '/login',
   },
   callbacks: {
-    async jwt({ token, user, trigger, session: sessionUpdate }) {
-      // Initial sign-in — load onboardingCompleted + avatarUrl from DB
+    async jwt({ token, user, trigger }) {
       if (user) {
         token.id = user.id
-        const dbUser = await prisma.user.findUnique({
-          where:  { id: user.id },
-          select: { onboardingCompleted: true, avatarUrl: true, email: true, isAdmin: true },
-        })
-        token.onboardingCompleted = dbUser?.onboardingCompleted ?? false
-        token.image               = dbUser?.avatarUrl ?? null
-        token.isAdmin = hasAdminAccess(dbUser)
-      }
-
-      // Existing owner sessions pick up an explicit database grant immediately.
-      if (!user && isAdminEmail(token.email)) {
-        const grant = await prisma.user.findUnique({ where: { id: token.id }, select: { email: true, isAdmin: true } })
-        token.isAdmin = hasAdminAccess(grant)
-      }
-
-      // Client called useSession().update({ ... })
-      if (trigger === 'update') {
-        if (sessionUpdate?.onboardingCompleted !== undefined) {
-          token.onboardingCompleted = sessionUpdate.onboardingCompleted as boolean
-        }
-        if ('avatarUrl' in (sessionUpdate ?? {})) {
-          token.image = (sessionUpdate as { avatarUrl: string | null }).avatarUrl
+        token.onboardingCompleted = user.onboardingCompleted ?? false
+        token.image = user.image ?? null
+        token.isAdmin = user.isAdmin === true
+      } else if (trigger === 'update' || isAdminEmail(token.email)) {
+        // A client session update is a request to refresh server-owned claims.
+        // The current database grant is authoritative for the administrator.
+        try {
+          const dbUser = await prisma.user.findUnique({
+            where: { id: token.id },
+            select: { onboardingCompleted: true, avatarUrl: true, email: true, isAdmin: true },
+          })
+          token.onboardingCompleted = dbUser?.onboardingCompleted ?? false
+          token.image = dbUser?.avatarUrl ?? null
+          token.isAdmin = hasAdminAccess(dbUser)
+        } catch (error) {
+          token.isAdmin = false
+          console.error('[auth-session] claim refresh unavailable', error instanceof Error ? error.name : 'Unknown error')
         }
       }
-
       return token
     },
     async session({ session, token }) {

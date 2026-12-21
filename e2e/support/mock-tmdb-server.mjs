@@ -38,6 +38,15 @@ const movies = [
   },
 ]
 
+const recommendedMovie = {
+  ...movies[1],
+  id: 987650001,
+  title: 'Fixture Cinema',
+  original_title: 'Fixture Cinema',
+  poster_path: '/fixture-poster.jpg',
+  release_date: '2021-03-01',
+}
+
 const people = [
   {
     id: 6384,
@@ -92,6 +101,7 @@ const server = createServer((request, response) => {
       revenue: 463_000_000,
       status: 'Released',
       imdb_id: 'tt0133093',
+      ...(url.searchParams.get('append_to_response') === 'keywords' ? { keywords: { keywords: [{ id: 1, name: 'virtual reality' }] } } : {}),
     })
   }
   if (path === '/3/movie/603/credits') {
@@ -101,6 +111,7 @@ const server = createServer((request, response) => {
       crew: [{ id: 1, name: 'Lana Wachowski', job: 'Director', department: 'Directing' }],
     })
   }
+  if (/^\/3\/movie\/\d+\/recommendations$/.test(path)) return json(response, searchResponse([recommendedMovie]))
   if (path === '/3/movie/603/similar') return json(response, searchResponse(movies.slice(1)))
   if (path === '/3/movie/603/keywords') {
     return json(response, { id: 603, keywords: [{ id: 1, name: 'virtual reality' }] })
