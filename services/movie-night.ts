@@ -1,368 +1,201 @@
 import { prisma } from '@/lib/db'
-import { GENRE_NAMES, generateTasteSummary } from './dna'
-import { getMovieById } from './tmdb'
-import type {
-  DNAScores,
-  MovieNightCandidate,
-  MovieNightParticipant,
-  MovieNightSeed,
-  MovieNightSeenBy,
-  MovieNightSupport,
-  MovieNightSupportType,
-} from '@/types'
-
-type MovieSnapshot = {
-  tmdbId: number
-  title: string
-  posterPath: string | null
-  releaseDate: string | null
-  genreIds?: number[] | null
-  runtime?: number | null
-  voteAverage?: number | null
-}
+import { buildTasteModel, type MovieFacts, type TasteModel } from '@/lib/recommender/engine'
+import {
+  buildBallot,
+  describeGroupPick,
+  groupFit,
+  rankForGroup,
+  type GroupFilters,
+  type MovieNightMood,
+} from '@/lib/movie-night-ranking'
+import { GENRE_NAMES } from './dna'
+import {
+  expandEvidence,
+  factsFromListing,
+  isAllowed,
+  loadTasteContext,
+  mapLimited,
+  scoreForContext,
+  vibeOf,
+  type TasteContext,
+} from './taste-engine'
+import { getMovieTasteFacts, getTopRatedMovies } from './tmdb'
+import type { DNAScores, MovieNightCandidate, MovieNightParticipant, MovieNightSeed } from '@/types'
 
 const MAX_FRIENDS = 8
-const MAX_CANDIDATES = 36
-const METADATA_CONCURRENCY = 6
+/** Loved films followed per person. A group shares the request budget. */
+const ANCHORS_PER_PERSON = 10
+const MAX_CANDIDATES = 90
+const MIN_VOTES = 150
+const CONCURRENCY = 8
+export const BALLOT_SIZE = 10
 
-function dnaFromProfile(profile: {
-  suspenseScore: number
-  emotionalImpactScore: number
-  complexityScore: number
-  humorScore: number
-  realismScore: number
-  actionScore: number
-  darknessScore: number
-}): DNAScores {
+interface GroupMember {
+  context: TasteContext
+  evidence: TasteContext['evidence']
+}
+
+const ramp = (value: number, from: number, to: number) => Math.max(0, Math.min(1, (value - from) / (to - from)))
+
+/** How well a film's tone suits each mood, 0 to 1. */
+export function moodFit(movie: MovieFacts, vibe: DNAScores): Record<MovieNightMood, number> {
+  const has = (...ids: number[]) => ids.some(id => movie.genreIds.includes(id)) ? 1 : 0
+  const fame = ramp(Math.log10(movie.voteCount + 1), 2.8, 4.2)
   return {
-    suspenseScore:        profile.suspenseScore,
-    emotionalImpactScore: profile.emotionalImpactScore,
-    complexityScore:      profile.complexityScore,
-    humorScore:           profile.humorScore,
-    realismScore:         profile.realismScore,
-    actionScore:          profile.actionScore,
-    darknessScore:        profile.darknessScore,
+    crowd: (fame + ramp(vibe.humorScore + vibe.actionScore, 9, 14) + ramp(8 - vibe.darknessScore, 0, 3)) / 3,
+    tense: (ramp(vibe.suspenseScore, 5, 8) * 2 + has(53, 27, 9648)) / 3,
+    chill: (ramp(9 - vibe.darknessScore, 1, 4.5) + ramp(9 - vibe.suspenseScore, 1, 4.5) + has(35, 10749, 10751, 16, 10402)) / 3,
+    deep: (ramp(vibe.complexityScore, 5, 8) + ramp(vibe.emotionalImpactScore, 5, 8) + (1 - has(28, 35))) / 3,
+    wildcard: 1 - fame,
   }
 }
 
-function topGenresFromIds(genreIds: number[]): string[] {
-  const freq = new Map<number, number>()
-  for (const id of genreIds) freq.set(id, (freq.get(id) ?? 0) + 1)
-
-  return [...freq.entries()]
-    .sort(([, a], [, b]) => b - a)
-    .slice(0, 3)
-    .map(([id]) => GENRE_NAMES[id] ?? 'Other')
+interface Sharing {
+  ratings: boolean
+  watchlist: boolean
 }
 
-function candidateFromMovie(movie: MovieSnapshot): MovieNightCandidate {
-  return {
-    tmdbId:      movie.tmdbId,
-    title:       movie.title,
-    posterPath:  movie.posterPath,
-    releaseDate: movie.releaseDate,
-    genreIds:    movie.genreIds ?? [],
-    runtime:     movie.runtime ?? null,
-    voteAverage: movie.voteAverage ?? null,
-    baseScore:   0,
-    explanation: '',
-    supporters:  [],
-    seenBy:      [],
+/** What each person lets the planner show. The planner only lists friends. */
+async function loadSharing(viewerId: string, userIds: string[]): Promise<Map<string, Sharing>> {
+  const rows = await prisma.userPrivacy.findMany({
+    where: { userId: { in: userIds } },
+    select: { userId: true, ratings: true, watchlist: true },
+  })
+  return new Map(userIds.map(id => {
+    const row = rows.find(item => item.userId === id)
+    return [id, {
+      ratings: id === viewerId || row?.ratings !== 'private',
+      watchlist: id === viewerId || row?.watchlist !== 'private',
+    }]
+  }))
+}
+
+/**
+ * Score one shared pool of films for every person in the group. This is the
+ * whole difference from a merged watchlist: a film only one person has saved
+ * still gets a real prediction for everybody else.
+ */
+async function scoreGroup(contexts: TasteContext[], sharing: Map<string, Sharing>): Promise<MovieNightCandidate[]> {
+  const pool = new Map<number, MovieFacts>()
+  const members: GroupMember[] = []
+  const expansions = await mapLimited(contexts, 2, context => expandEvidence(context, ANCHORS_PER_PERSON))
+  for (const [index, context] of contexts.entries()) {
+    const expansion = expansions[index]
+    if (expansion.status === 'rejected') throw expansion.reason
+    const expanded = expansion.value
+    for (const [id, movie] of expanded.pool) if (!pool.has(id)) pool.set(id, movie)
+    members.push({ context, evidence: expanded.evidence })
   }
-}
-
-function upsertCandidate(candidates: Map<number, MovieNightCandidate>, movie: MovieSnapshot) {
-  const existing = candidates.get(movie.tmdbId)
-  if (existing) {
-    if (existing.genreIds.length === 0 && movie.genreIds?.length) existing.genreIds = movie.genreIds
-    if (!existing.runtime && movie.runtime) existing.runtime = movie.runtime
-    if (!existing.voteAverage && movie.voteAverage) existing.voteAverage = movie.voteAverage
-    if (!existing.posterPath && movie.posterPath) existing.posterPath = movie.posterPath
-    if (!existing.releaseDate && movie.releaseDate) existing.releaseDate = movie.releaseDate
-    return existing
+  // Saved films and shared favourites belong in the pool even when no
+  // connection leads to them. Favourites only surface if rewatches are allowed.
+  for (const { context, evidence } of members) {
+    for (const { movie, weight, kind } of evidence) {
+      if ((kind === 'watchlist' || weight >= 0.8) && !pool.has(movie.id)) pool.set(movie.id, movie)
+    }
+    for (const item of context.evidence) if (context.savedIds.has(item.movie.id) && !pool.has(item.movie.id)) pool.set(item.movie.id, item.movie)
+  }
+  if (pool.size < 40) {
+    const acclaimed = await getTopRatedMovies().then(response => response.results).catch(() => [])
+    for (const listing of acclaimed) if (!pool.has(listing.id)) pool.set(listing.id, factsFromListing(listing))
   }
 
-  const candidate = candidateFromMovie(movie)
-  candidates.set(movie.tmdbId, candidate)
-  return candidate
-}
+  const score = (models: TasteModel[], movie: MovieFacts) => members.map(({ context }, index) => {
+    const rating = context.ratings.get(movie.id)
+    const seen = context.watchedIds.has(movie.id)
+    const shared = sharing.get(context.userId) ?? { ratings: false, watchlist: false }
+    // A film can be "watched" through a rating or through the watchlist.
+    const shareSeen = shared.ratings && (rating !== undefined || shared.watchlist)
+    const favorite = seen && context.favorites.some(item => item.id === movie.id)
+    return {
+      userId: context.userId,
+      // A private rating is never sent, not even dressed up as a match.
+      match: (shared.ratings ? rating ?? (favorite ? 95 : null) : null) ?? scoreForContext(context, models[index], movie).score.match,
+      seen: seen && shareSeen,
+      wants: context.savedIds.has(movie.id) && shared.watchlist,
+      // Private history looks like any other boundary, so it cannot be told apart.
+      blocked: (seen && !shareSeen) || !isAllowed(context, movie, { allowClassics: context.savedIds.has(movie.id) }),
+    }
+  })
 
-function addSupport(candidate: MovieNightCandidate, support: MovieNightSupport) {
-  const duplicate = candidate.supporters.some(s => s.userId === support.userId && s.type === support.type)
-  if (!duplicate) candidate.supporters.push(support)
-}
-
-function addSeen(seen: Map<number, MovieNightSeenBy[]>, tmdbId: number, viewer: MovieNightSeenBy) {
-  const existing = seen.get(tmdbId) ?? []
-  if (!existing.some(v => v.userId === viewer.userId)) {
-    seen.set(tmdbId, [...existing, viewer])
-  }
-}
-
-function supportFor(
-  type: MovieNightSupportType,
-  user: { id: string; username: string },
-  score: number,
-  note: string,
-): MovieNightSupport {
-  return {
-    userId: user.id,
-    username: user.username,
-    type,
-    score: Math.max(1, Math.min(100, Math.round(score))),
-    note,
-  }
-}
-
-function summarizeCandidate(candidate: MovieNightCandidate): string {
-  const supporters = [...candidate.supporters].sort((a, b) => b.score - a.score)
-  const first = supporters[0]
-  const second = supporters.find(s => s.userId !== first?.userId)
-
-  if (first && second) {
-    return `${first.note}; ${second.note.toLowerCase()}.`
-  }
-  if (first) return `${first.note}.`
-  return 'A flexible pick from the group pool.'
-}
-
-function finalizeScore(candidate: MovieNightCandidate, participantCount: number): MovieNightCandidate {
-  const supportTotal = candidate.supporters.reduce((sum, support) => sum + support.score, 0)
-  const distinctSupporters = new Set(candidate.supporters.map(s => s.userId)).size
-  const coverage = distinctSupporters / Math.max(participantCount, 1)
-  const quality = candidate.voteAverage ? Math.max(0, (candidate.voteAverage - 5.5) * 5) : 0
-
-  return {
-    ...candidate,
-    supporters:  [...candidate.supporters].sort((a, b) => b.score - a.score),
-    seenBy:      [...candidate.seenBy].sort((a, b) => a.username.localeCompare(b.username)),
-    baseScore:   Math.max(1, Math.min(100, Math.round(38 + supportTotal / 4 + coverage * 18 + quality))),
-    explanation: summarizeCandidate(candidate),
-  }
-}
-
-async function hydrateCandidateMetadata(candidates: MovieNightCandidate[]): Promise<MovieNightCandidate[]> {
-  const hydrated = [...candidates]
-
-  for (let start = 0; start < hydrated.length; start += METADATA_CONCURRENCY) {
-    const batch = hydrated.slice(start, start + METADATA_CONCURRENCY)
-    const details = await Promise.all(batch.map(async candidate => {
-      if (candidate.genreIds.length > 0 && candidate.runtime && candidate.voteAverage) return candidate
-
-      try {
-        const movie = await getMovieById(candidate.tmdbId)
-        return {
-          ...candidate,
-          genreIds: candidate.genreIds.length > 0 ? candidate.genreIds : movie.genres.map(genre => genre.id),
-          runtime: candidate.runtime ?? movie.runtime ?? null,
-          voteAverage: candidate.voteAverage ?? movie.vote_average ?? null,
-        }
-      } catch {
-        // Filtering treats missing metadata conservatively, so a temporary
-        // TMDb failure cannot let an overlong or vetoed movie slip through.
-        return candidate
-      }
-    }))
-
-    details.forEach((candidate, index) => {
-      hydrated[start + index] = candidate
+  const today = new Date().toISOString().slice(0, 10)
+  const firstModels = members.map(member => buildTasteModel(member.evidence))
+  const shortlist = [...pool.values()]
+    // Saved films may still lack details here; they are checked again below.
+    .filter(movie => movie.posterPath && movie.releaseDate && movie.releaseDate <= today && (movie.voteCount >= MIN_VOTES || movie.voteCount === 0))
+    .map(movie => {
+      const fits = score(firstModels, movie)
+      const unseen = fits.every(member => !member.seen)
+      return { movie, unseen, value: groupFit(fits.map(member => member.match)) + (fits.some(member => member.wants) ? 25 : 0) }
     })
-  }
+    .sort((a, b) => b.value - a.value)
+  // Rewatches are optional in the planner, so they may not crowd out new films.
+  const chosen = [
+    ...shortlist.filter(item => item.unseen).slice(0, MAX_CANDIDATES - 15),
+    ...shortlist.filter(item => !item.unseen).slice(0, 15),
+  ]
 
-  return hydrated
+  const details = await mapLimited(chosen, CONCURRENCY, item => getMovieTasteFacts(item.movie.id))
+  const movies = chosen.map((item, index) => {
+    const result = details[index]
+    return result.status === 'fulfilled' ? result.value.facts : item.movie
+  })
+  const models = members.map(member => buildTasteModel(member.evidence, movies))
+  return movies.map(movie => ({
+    tmdbId: movie.id,
+    title: movie.title,
+    posterPath: movie.posterPath,
+    releaseDate: movie.releaseDate,
+    genreIds: movie.genreIds,
+    runtime: movie.runtime,
+    voteAverage: movie.voteAverage || null,
+    moods: moodFit(movie, vibeOf(movie)),
+    members: score(models, movie),
+  }))
+}
+
+async function loadContexts(userIds: string[]): Promise<TasteContext[]> {
+  const contexts = await Promise.all(userIds.map(loadTasteContext))
+  return contexts.filter((context): context is TasteContext => context !== null)
+}
+
+function topGenres(context: TasteContext): string[] {
+  const totals = new Map<number, number>()
+  for (const { movie, weight } of context.evidence) {
+    if (weight <= 0) continue
+    for (const id of movie.genreIds) totals.set(id, (totals.get(id) ?? 0) + weight)
+  }
+  return [...totals].sort((a, b) => b[1] - a[1]).flatMap(([id]) => GENRE_NAMES[id] ? [GENRE_NAMES[id]] : []).slice(0, 3)
 }
 
 export async function getMovieNightSeed(userId: string): Promise<MovieNightSeed> {
   const friendships = await prisma.friendship.findMany({
-    where: {
-      OR: [{ userAId: userId }, { userBId: userId }],
-    },
-    include: {
-      userA: { select: { id: true, username: true, avatarUrl: true } },
-      userB: { select: { id: true, username: true, avatarUrl: true } },
-    },
+    where: { OR: [{ userAId: userId }, { userBId: userId }] },
+    select: { userAId: true, userBId: true },
     orderBy: { createdAt: 'desc' },
-    take:    MAX_FRIENDS,
+    take: MAX_FRIENDS,
   })
-
-  const friendIds = friendships.map(f => f.userAId === userId ? f.userBId : f.userAId)
-  const targetIds = [userId, ...friendIds]
-
-  const [users, watchlist, recommendations, ratings, topFive] = await Promise.all([
-    prisma.user.findMany({
-      where: { id: { in: targetIds } },
-      select: {
-        id: true,
-        username: true,
-        avatarUrl: true,
-        tasteProfile: true,
-        watchlistItems: { select: { genreIds: true }, take: 20 },
-        topFiveMovies:  { select: { genreIds: true }, take: 5 },
-      },
-    }),
-    prisma.watchlistItem.findMany({
-      where: { userId: { in: targetIds } },
-      orderBy: [{ status: 'asc' }, { addedAt: 'desc' }],
-      take: 180,
-      select: {
-        userId: true,
-        tmdbId: true,
-        title: true,
-        posterPath: true,
-        releaseDate: true,
-        genreIds: true,
-        runtime: true,
-        voteAverage: true,
-        status: true,
-        matchScore: true,
-      },
-    }),
-    prisma.recommendation.findMany({
-      where: { userId: { in: targetIds } },
-      orderBy: { matchScore: 'desc' },
-      take: 120,
-      select: {
-        userId: true,
-        tmdbId: true,
-        title: true,
-        posterPath: true,
-        releaseDate: true,
-        matchScore: true,
-        explanation: true,
-      },
-    }),
-    prisma.movieRating.findMany({
-      where: { userId: { in: targetIds } },
-      orderBy: { score: 'desc' },
-      take: 180,
-      select: {
-        userId: true,
-        tmdbId: true,
-        title: true,
-        posterPath: true,
-        releaseDate: true,
-        genreIds: true,
-        runtime: true,
-        voteAverage: true,
-        score: true,
-      },
-    }),
-    prisma.topFiveMovie.findMany({
-      where: { userId: { in: targetIds } },
-      orderBy: { position: 'asc' },
-      select: {
-        userId: true,
-        tmdbId: true,
-        title: true,
-        posterPath: true,
-        releaseDate: true,
-        genreIds: true,
-        position: true,
-      },
-    }),
+  const ids = [userId, ...friendships.map(row => row.userAId === userId ? row.userBId : row.userAId)]
+  const [users, contexts, sharing] = await Promise.all([
+    prisma.user.findMany({ where: { id: { in: ids } }, select: { id: true, username: true, avatarUrl: true } }),
+    loadContexts(ids),
+    loadSharing(userId, ids),
   ])
 
-  const userMap = new Map(users.map(user => [user.id, user]))
-  const participants: MovieNightParticipant[] = targetIds
-    .map(id => userMap.get(id))
-    .filter((user): user is NonNullable<typeof user> => !!user)
-    .map(user => {
-      const genreIds = [
-        ...user.watchlistItems.flatMap(item => item.genreIds ?? []),
-        ...user.topFiveMovies.flatMap(movie => movie.genreIds ?? []),
-      ]
-      return {
-        id: user.id,
-        username: user.username,
-        avatarUrl: user.avatarUrl,
-        isViewer: user.id === userId,
-        topGenres: topGenresFromIds(genreIds),
-        dnaSummary: user.tasteProfile ? generateTasteSummary(dnaFromProfile(user.tasteProfile)) : null,
-      }
-    })
+  const participants: MovieNightParticipant[] = contexts.flatMap(context => {
+    const user = users.find(row => row.id === context.userId)
+    return user ? [{ ...user, isViewer: user.id === userId, topGenres: topGenres(context), signals: context.evidence.length }] : []
+  })
+  return { viewerId: userId, participants, candidates: await scoreGroup(contexts, sharing), generatedAt: new Date().toISOString() }
+}
 
-  const candidates = new Map<number, MovieNightCandidate>()
-  const seen = new Map<number, MovieNightSeenBy[]>()
-
-  for (const item of watchlist) {
-    const user = userMap.get(item.userId)
-    if (!user) continue
-
-    if (item.status === 'watched') {
-      addSeen(seen, item.tmdbId, { userId: user.id, username: user.username })
-      continue
-    }
-
-    const candidate = upsertCandidate(candidates, item)
-    const statusLabel = item.status === 'watching' ? 'has it in progress' : 'wants to watch it'
-    addSupport(candidate, supportFor(
-      'watchlist',
-      user,
-      item.status === 'watching' ? 30 : 36,
-      `${user.username} ${statusLabel}`,
-    ))
-  }
-
-  for (const rec of recommendations) {
-    const user = userMap.get(rec.userId)
-    if (!user) continue
-
-    const candidate = upsertCandidate(candidates, { ...rec, genreIds: [] })
-    addSupport(candidate, supportFor(
-      'recommendation',
-      user,
-      18 + rec.matchScore * 0.24,
-      `${user.username} has a ${rec.matchScore}% personal match`,
-    ))
-  }
-
-  for (const rating of ratings) {
-    const user = userMap.get(rating.userId)
-    if (!user) continue
-
-    addSeen(seen, rating.tmdbId, { userId: user.id, username: user.username })
-    const existingCandidate = candidates.get(rating.tmdbId)
-    if (existingCandidate) upsertCandidate(candidates, rating)
-    if (rating.score < 85) continue
-
-    const candidate = upsertCandidate(candidates, rating)
-    addSupport(candidate, supportFor(
-      'high_rating',
-      user,
-      18 + rating.score * 0.18,
-      `${user.username} rated it ${rating.score}/100`,
-    ))
-  }
-
-  for (const favorite of topFive) {
-    const user = userMap.get(favorite.userId)
-    if (!user) continue
-
-    addSeen(seen, favorite.tmdbId, { userId: user.id, username: user.username })
-    const candidate = upsertCandidate(candidates, favorite)
-    addSupport(candidate, supportFor(
-      'top_five',
-      user,
-      38 - favorite.position,
-      `${user.username} keeps it in their Top 5`,
-    ))
-  }
-
-  const finalized = [...candidates.values()]
-    .map(candidate => ({
-      ...candidate,
-      seenBy: seen.get(candidate.tmdbId) ?? [],
-    }))
-    .map(candidate => finalizeScore(candidate, participants.length))
-    .filter(candidate => candidate.supporters.length > 0)
-    .sort((a, b) => b.baseScore - a.baseScore)
-    .slice(0, MAX_CANDIDATES)
-  const hydrated = await hydrateCandidateMetadata(finalized)
-
-  return {
-    viewerId: userId,
-    participants,
-    candidates: hydrated,
-    generatedAt: new Date().toISOString(),
-  }
+/**
+ * Build a ballot for exactly these members, using the room's saved filters.
+ * Only combined scores and unnamed notes leave this function, because people in
+ * a room may not know each other.
+ */
+export async function buildGroupBallot(userIds: string[], filters: GroupFilters) {
+  const contexts = await loadContexts(userIds)
+  const candidates = await scoreGroup(contexts, new Map(userIds.map(id => [id, { ratings: true, watchlist: true }])))
+  return buildBallot(rankForGroup(candidates, contexts.map(context => context.userId), filters), BALLOT_SIZE)
+    .map(pick => ({ ...pick.candidate, groupFit: pick.groupFit, explanation: describeGroupPick(pick) }))
 }

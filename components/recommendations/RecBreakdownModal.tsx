@@ -34,8 +34,8 @@ export default function RecBreakdownModal({ rec, onClose }: Props) {
           <p className="font-display text-4xl tabular-nums text-ns-text">{rec.matchScore}%</p>
           <p className="mt-1 text-sm font-semibold text-ns-text">Overall match</p>
           <p className="text-sm text-ns-muted">
-            {rec.matchScore >= 90 ? 'Exceptional fit for your taste DNA'
-              : rec.matchScore >= 75 ? 'Strong alignment with your preferences'
+            {rec.matchScore >= 75 ? 'Exceptional fit for your taste DNA'
+              : rec.matchScore >= 65 ? 'Strong alignment with your preferences'
               : 'Good match on several key dimensions'}
           </p>
           <GrowBar value={rec.matchScore / 100} growOnMount className="mt-3" />

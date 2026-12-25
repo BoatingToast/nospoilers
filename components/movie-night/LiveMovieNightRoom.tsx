@@ -25,7 +25,7 @@ const MOOD_LABELS: Record<string, string> = {
   crowd: 'Crowd pleaser',
   tense: 'Tense',
   chill: 'Chill',
-  deep: 'Deep cut',
+  deep: 'Thoughtful',
   wildcard: 'Wildcard',
 }
 
@@ -53,7 +53,7 @@ function CandidateMeta({ candidate }: { candidate: MovieNightLiveCandidate }) {
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-ns-muted">
       <span>{formatYear(candidate.releaseDate)}</span>
-      <span>{candidate.runtime ? `${candidate.runtime} min` : 'Runtime open'}</span>
+      <span>{candidate.runtime ? `${candidate.runtime} min` : 'Runtime unknown'}</span>
       <span className="font-semibold text-ns-secondary-readable">{candidate.groupFit}% group fit</span>
     </div>
   )
@@ -142,7 +142,7 @@ function MatchReveal({ room, onShare }: { room: MovieNightLiveState; onShare: ()
         <div className="min-w-0">
           <div className={styles.matchRise} style={stagger(0)}>
             <Badge variant="success" size="md">
-              {room.matchKind === 'unanimous' ? 'Everyone said watch' : 'Best group consensus'}
+              {room.matchKind === 'unanimous' ? 'Everyone said watch' : 'Closest to agreement'}
             </Badge>
             <h1 className="mt-4 font-display text-5xl text-ns-text sm:text-6xl lg:text-7xl">It&apos;s a match.</h1>
             <p className="mt-3 text-lg text-ns-muted">{room.participantCount} voters found tonight&apos;s pick.</p>
@@ -238,7 +238,7 @@ function MovieNightLobby({
         <RoomContext room={room} />
         <h1 className="mt-5 font-display text-5xl text-ns-text sm:text-6xl lg:text-7xl">Get everyone in.</h1>
         <p className="mt-4 max-w-xl text-lg leading-relaxed text-ns-muted">
-          The roster locks when voting starts. Share the room code, make sure everyone is here, then let the host begin the ballot for the whole group.
+          Share the code. When the host starts, the ballot is built for the signed-in members in the room, and nobody else can join.
         </p>
 
         <RoomCodeTiles code={room.code} />
@@ -316,7 +316,11 @@ function VotingBooth({
   onShare: () => void
 }) {
   const votedCount = room.candidates.filter(candidate => candidate.myVote).length
-  const currentCandidate = room.candidates.find(candidate => !candidate.myVote) ?? null
+  const [revisitId, setRevisitId] = useState<string | null>(null)
+  const currentCandidate = room.candidates.find(candidate => candidate.id === revisitId)
+    ?? room.candidates.find(candidate => !candidate.myVote) ?? null
+  const currentIndex = currentCandidate ? room.candidates.indexOf(currentCandidate) : room.candidates.length
+  const previousCandidate = room.candidates[currentIndex - 1] ?? null
   const [choice, setChoice] = useState<{ id: string; value: MovieNightVoteValue } | null>(null)
   const [previous, setPrevious] = useState(currentCandidate)
   const [leaving, setLeaving] = useState<{ candidate: MovieNightLiveCandidate; value: MovieNightVoteValue } | null>(null)
@@ -372,7 +376,7 @@ function VotingBooth({
               </div>
 
               <div className="flex min-w-0 flex-col justify-center">
-                <p className="text-sm font-semibold text-ns-secondary-readable">Pick {votedCount + 1}</p>
+                <p className="text-sm font-semibold text-ns-secondary-readable">Pick {currentIndex + 1}</p>
                 <h2 className="mt-2 break-words font-display text-3xl text-ns-text sm:text-5xl">{currentCandidate.title}</h2>
                 <div className="mt-3"><CandidateMeta candidate={currentCandidate} /></div>
                 <p className="mt-5 max-w-xl text-base leading-relaxed text-ns-muted">{currentCandidate.explanation}</p>
@@ -385,12 +389,13 @@ function VotingBooth({
                       disabled={voting}
                       onClick={() => {
                         setChoice({ id: currentCandidate.id, value })
+                        setRevisitId(null)
                         onVote(currentCandidate.id, value)
                       }}
                       className={[
                         'inline-flex min-h-14 min-w-0 items-center justify-center gap-1.5 rounded-full px-2 text-sm font-semibold transition-[background-color,transform] duration-150 active:scale-[0.97] disabled:cursor-wait sm:gap-2 sm:text-base',
                         tone,
-                        voting && choice?.id === currentCandidate.id && choice.value === value ? 'ring-2 ring-ns-text' : '',
+                        (voting && choice?.id === currentCandidate.id ? choice.value : currentCandidate.myVote) === value ? 'ring-2 ring-ns-text' : '',
                       ].join(' ')}
                     >
                       <Icon size={18} />
@@ -402,6 +407,11 @@ function VotingBooth({
                 <p className="mt-4 flex items-center justify-center gap-1.5 text-sm text-ns-muted md:justify-start">
                   <LockIcon size={13} /> Only your progress is visible to the group.
                 </p>
+                {previousCandidate && (
+                  <Button onClick={() => setRevisitId(previousCandidate.id)} disabled={voting} variant="ghost" size="sm" className="mt-2 self-center hover:bg-ns-surface-2 md:-ml-4 md:self-start">
+                    Change my vote on {previousCandidate.title}
+                  </Button>
+                )}
               </div>
             </article>
           ) : (
@@ -496,7 +506,7 @@ export default function LiveMovieNightRoom({
       const status = roomStatusRef.current
       if (status === 'matched' || status === 'no_match' || status === 'closed') return
 
-      const baseDelay = status === 'lobby' ? 2_000 : 5_000
+      const baseDelay = status === 'lobby' ? 2_000 : 2_500
       schedule(Math.min(30_000, baseDelay * (2 ** failures)))
     }
     const handleVisibility = () => {
@@ -588,10 +598,15 @@ export default function LiveMovieNightRoom({
       ? `${room.name} matched on ${room.matchedCandidate.title}.`
       : `Vote in ${room?.name ?? 'our Movie Night'} on NoSpoilers: ${url}`
 
-    if (navigator.share) {
-      await navigator.share({ title: room?.name ?? 'Movie Night Live', text, url }).catch(() => undefined)
-    } else {
-      await navigator.clipboard.writeText(result ? `${text} ${url}` : url)
+    try {
+      if (navigator.share) await navigator.share({ title: room?.name ?? 'Movie Night Live', text, url })
+      else await navigator.clipboard.writeText(result ? `${text} ${url}` : url)
+    } catch (cause) {
+      // Closing the share sheet is a choice, not a failure.
+      if (!(cause instanceof DOMException && cause.name === 'AbortError')) {
+        setError(`Could not share automatically. Send this link instead: ${url}`)
+      }
+      return
     }
     setShared(true)
     window.setTimeout(() => setShared(false), 1600)
@@ -693,7 +708,7 @@ export default function LiveMovieNightRoom({
               </div>
               <h1 className="mt-6 font-display text-5xl text-ns-text sm:text-6xl lg:text-7xl">Pick together.</h1>
               <p className="mt-4 max-w-xl text-lg leading-relaxed text-ns-muted">
-                Join the lobby now. Once everyone is in, the host will start {room.candidates.length} private, spoiler-free picks for the whole group.
+                Join the lobby now. Once everyone is in, the host starts a short private vote.
               </p>
 
               <div className="mt-8 max-w-sm space-y-3">

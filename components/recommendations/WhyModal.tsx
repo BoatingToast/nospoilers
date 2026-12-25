@@ -66,6 +66,7 @@ export default function WhyModal({ rec, onClose }: Props) {
             <Button href={`/movie/${rec.tmdbId}`} size="sm">View film</Button>
           </div>
           <GrowBar value={rec.matchScore / 100} growOnMount className="mt-3" />
+          <p className="mt-3 text-sm text-ns-muted">Our estimate of how likely you are to enjoy it. Around 50% is a coin toss.</p>
         </div>
 
         <p className="mt-5 text-base leading-relaxed text-ns-text">{rec.explanation}</p>
@@ -130,11 +131,10 @@ export default function WhyModal({ rec, onClose }: Props) {
             </Section>
           )}
 
-          {rec.expandTrait && (
+          {rec.expandGenre && (
             <Section title="Expands your taste">
               <p className="text-sm leading-relaxed text-ns-muted">
-                This film scores highly in <span className="text-ns-text">{rec.expandTrait}</span>
-                {' '}— a dimension below your usual preferences. Great for broadening your cinematic range.
+                You have told us about very few <span className="text-ns-text">{rec.expandGenre}</span> films, so this one opens new ground.
               </p>
             </Section>
           )}
@@ -142,15 +142,14 @@ export default function WhyModal({ rec, onClose }: Props) {
           {rec.classicEra && (
             <Section title="Classic era">
               <p className="text-sm leading-relaxed text-ns-muted">
-                From the <span className="text-ns-text">{rec.classicEra}</span>, a highly-regarded film
-                that matches your DNA profile.
+                From the <span className="text-ns-text">{rec.classicEra}</span>, and still highly regarded.
               </p>
             </Section>
           )}
 
           {!hasContent && (
             <p className="py-2 text-sm text-ns-muted">
-              This recommendation aligns broadly with your Movie DNA profile.
+              Rate more films to get a more specific reason.
             </p>
           )}
         </div>

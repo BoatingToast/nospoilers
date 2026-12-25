@@ -30,7 +30,7 @@ test('member can add, advance, and remove a watchlist item', async ({ page }) =>
   })
 
   await gotoHydrated(page, '/movie/603')
-  await expect(page.getByRole('heading', { name: 'THE MATRIX' })).toBeVisible()
+  await expect(page.getByRole('heading', { level: 1, name: 'THE MATRIX' })).toBeVisible()
 
   await page.getByRole('button', { name: 'Add to Watchlist' }).click()
   await expect.poll(() => addedMovie?.status).toBe('want_to_watch')

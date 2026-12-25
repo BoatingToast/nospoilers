@@ -15,7 +15,8 @@ export type MovieNightOutcome =
 /**
  * Resolve a completed Movie Night ballot without exposing individual choices.
  * A unanimous Watch ends the ballot early; a completed all-Pass ballot has no
- * winner; otherwise Watch/Maybe votes determine the best consensus result.
+ * winner. Otherwise a Pass costs as much as a Watch earns, so a film the whole
+ * room can live with beats one that some love and others rejected.
  */
 export function decideMovieNightOutcome(
   candidates: MovieNightOutcomeCandidate[],
@@ -39,7 +40,7 @@ export function decideMovieNightOutcome(
   const score = (candidate: MovieNightOutcomeCandidate) => candidate.votes.reduce((total, vote) => {
     if (vote.value === 'watch') return total + 2
     if (vote.value === 'maybe') return total + 1
-    return total
+    return total - 2
   }, candidate.groupFit / 100)
 
   const best = [...candidates].sort((a, b) =>

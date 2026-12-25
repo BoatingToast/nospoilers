@@ -1,3 +1,5 @@
+import type { GroupCandidate } from '../lib/movie-night-ranking'
+
 // ─── TMDb ────────────────────────────────────────────────────────────────────
 
 export interface TMDbMovie {
@@ -587,42 +589,21 @@ export interface FriendRec {
 
 // ─── Movie Night ─────────────────────────────────────────────────────────────
 
-export type MovieNightSupportType = 'watchlist' | 'recommendation' | 'high_rating' | 'top_five'
-
 export interface MovieNightParticipant {
   id:        string
   username:  string
   avatarUrl: string | null
   isViewer:  boolean
   topGenres: string[]
-  dnaSummary: string | null
+  /** How many films we know this person's opinion on. */
+  signals:   number
 }
 
-export interface MovieNightSupport {
-  userId:   string
-  username: string
-  type:     MovieNightSupportType
-  score:    number
-  note:     string
-}
-
-export interface MovieNightSeenBy {
-  userId:   string
-  username: string
-}
-
-export interface MovieNightCandidate {
-  tmdbId:      number
+export interface MovieNightCandidate extends GroupCandidate {
   title:       string
   posterPath:  string | null
   releaseDate: string | null
-  genreIds:    number[]
-  runtime:     number | null
   voteAverage: number | null
-  baseScore:   number
-  explanation: string
-  supporters:  MovieNightSupport[]
-  seenBy:      MovieNightSeenBy[]
 }
 
 export interface MovieNightSeed {

@@ -1,11 +1,14 @@
 import { createHash, randomBytes } from 'crypto'
 import { prisma } from '@/lib/db'
 import { decideMovieNightOutcome } from '@/lib/movie-night-outcome'
+import type { MovieNightMood } from '@/lib/movie-night-ranking'
+import { buildGroupBallot } from './movie-night'
 import type { MovieNightLiveState, MovieNightVoteValue } from '@/types'
 
 const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 const MAX_CANDIDATES = 12
 const MAX_PARTICIPANTS = 12
+const MIN_REBUILT_BALLOT = 5
 const ROOM_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000
 const VALID_MOODS = new Set(['crowd', 'tense', 'chill', 'deep', 'wildcard'])
 
@@ -237,6 +240,38 @@ export async function joinLiveMovieNightRoom(
   return { token, participantId: participant.id }
 }
 
+/**
+ * The host picked films for the friends they expected. Once the lobby is full
+ * we know who really came, so the ballot is rebuilt for the members present.
+ * Guests without an account have no taste profile and keep an equal vote.
+ */
+async function ballotForRoster(roomId: string) {
+  const room = await prisma.movieNightRoom.findUnique({
+    where: { id: roomId },
+    select: {
+      mood: true, maxRuntime: true, vetoGenres: true, unseenOnly: true, avoidDivisive: true,
+      participants: { select: { userId: true } },
+    },
+  })
+  const members = room?.participants.flatMap(person => person.userId ? [person.userId] : []) ?? []
+  if (!room || members.length < 2) return null
+
+  try {
+    const ballot = await buildGroupBallot(members, {
+      mood: room.mood as MovieNightMood,
+      maxRuntime: room.maxRuntime,
+      vetoGenres: room.vetoGenres,
+      unseenOnly: room.unseenOnly,
+      avoidDivisive: room.avoidDivisive,
+    })
+    return ballot.length >= MIN_REBUILT_BALLOT ? normalizeCandidates(ballot) : null
+  } catch (error) {
+    // The host's own list is still a good ballot, so never block the vote.
+    console.error('[movie-night] could not rebuild the ballot for this roster', error)
+    return null
+  }
+}
+
 export async function startLiveMovieNightRoom(codeInput: string, token: string) {
   const code = codeInput.trim().toUpperCase()
   const participant = await prisma.movieNightRoomParticipant.findUnique({
@@ -252,24 +287,30 @@ export async function startLiveMovieNightRoom(codeInput: string, token: string) 
   if (participant.room.status === 'voting') return
   if (participant.room.status !== 'lobby') roomError('This room has already ended', 409)
 
+  const roomId = participant.room.id
+  if (await prisma.movieNightRoomParticipant.count({ where: { roomId } }) < 2) {
+    roomError('Invite at least one other voter before starting', 409)
+  }
+  // Catalog requests are slow, so this happens before the row lock is taken.
+  const ballot = await ballotForRoster(roomId)
+
   await prisma.$transaction(async tx => {
     // Lock the room before counting so a join cannot slip between the roster
     // check and the transition to voting.
     const lobbyLock = await tx.movieNightRoom.updateMany({
-      where: { id: participant.room.id, status: 'lobby', expiresAt: { gt: new Date() } },
+      where: { id: roomId, status: 'lobby', expiresAt: { gt: new Date() } },
       data: { updatedAt: new Date() },
     })
     if (lobbyLock.count === 0) roomError('This room has already started', 409)
 
-    const participantCount = await tx.movieNightRoomParticipant.count({
-      where: { roomId: participant.room.id },
-    })
+    const participantCount = await tx.movieNightRoomParticipant.count({ where: { roomId } })
     if (participantCount < 2) roomError('Invite at least one other voter before starting', 409)
 
-    await tx.movieNightRoom.update({
-      where: { id: participant.room.id },
-      data: { status: 'voting' },
-    })
+    if (ballot) {
+      await tx.movieNightRoomCandidate.deleteMany({ where: { roomId } })
+      await tx.movieNightRoomCandidate.createMany({ data: ballot.map(candidate => ({ ...candidate, roomId })) })
+    }
+    await tx.movieNightRoom.update({ where: { id: roomId }, data: { status: 'voting' } })
   })
 }
 

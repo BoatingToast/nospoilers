@@ -176,13 +176,10 @@ export default function NotificationBell() {
 
       if (!initialized.current) {
         initialized.current = true
-        if (data.unreadCount > 0) {
-          enqueueBanners([{
-            key: `initial-${Date.now()}`,
-            kind: 'summary',
-            count: data.unreadCount,
-          }])
-        }
+        // Achievements announce themselves with their own toast.
+        const achievements = data.notifications.filter(item => !item.read && item.type === 'achievement').length
+        const count = data.unreadCount - achievements
+        if (count > 0) enqueueBanners([{ key: `initial-${Date.now()}`, kind: 'summary', count }])
         return
       }
 

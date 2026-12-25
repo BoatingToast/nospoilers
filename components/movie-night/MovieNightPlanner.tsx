@@ -11,138 +11,59 @@ import EmptyState from '@/components/ui/EmptyState'
 import Input from '@/components/ui/Input'
 import PageHeader from '@/components/ui/PageHeader'
 import MovieNightIcebreaker from './MovieNightIcebreaker'
-import { formatYear, tmdbImageUrl } from '@/lib/utils'
 import {
-  CheckIcon,
-  ChevronIcon,
-  ClapperboardIcon,
-  CloseIcon,
-  FilmIcon,
-  FilterIcon,
-  FriendsIcon,
-  RecsIcon,
-  ShareIcon,
-  SpoilerZoneIcon,
-  WatchlistIcon,
-} from '@/components/icons'
-import type { MovieNightCandidate, MovieNightSeed, MovieNightSupport } from '@/types'
+  buildBallot,
+  describeGroupPick,
+  explainGroupPick,
+  rankForGroup,
+  type GroupFilters,
+  type GroupPick,
+  type MovieNightMood,
+} from '@/lib/movie-night-ranking'
+import { formatYear, tmdbImageUrl } from '@/lib/utils'
+import { ArrowRightIcon, CheckIcon, ChevronIcon, CloseIcon, FilterIcon, FriendsIcon } from '@/components/icons'
+import type { MovieNightCandidate, MovieNightParticipant, MovieNightSeed } from '@/types'
 import styles from './movie-night.module.css'
 
 const GENRE_NAMES: Record<number, string> = {
-  28: 'Action',
-  12: 'Adventure',
-  16: 'Animation',
-  35: 'Comedy',
-  80: 'Crime',
-  99: 'Documentary',
-  18: 'Drama',
-  10751: 'Family',
-  14: 'Fantasy',
-  36: 'History',
-  27: 'Horror',
-  10402: 'Music',
-  9648: 'Mystery',
-  10749: 'Romance',
-  878: 'Sci-Fi',
-  53: 'Thriller',
-  10752: 'War',
-  37: 'Western',
+  28: 'Action', 12: 'Adventure', 16: 'Animation', 35: 'Comedy', 80: 'Crime', 99: 'Documentary',
+  18: 'Drama', 10751: 'Family', 14: 'Fantasy', 36: 'History', 27: 'Horror', 10402: 'Music',
+  9648: 'Mystery', 10749: 'Romance', 878: 'Sci-Fi', 53: 'Thriller', 10752: 'War', 37: 'Western',
 }
 
-const MOODS = [
-  { key: 'crowd', label: 'Crowd pleaser', genreIds: [35, 12, 16, 10751, 28] },
-  { key: 'tense', label: 'Tense', genreIds: [53, 27, 9648, 80, 28] },
-  { key: 'chill', label: 'Chill', genreIds: [35, 16, 10749, 10402, 99] },
-  { key: 'deep', label: 'Deep cut', genreIds: [18, 878, 9648, 36, 99] },
-  { key: 'wildcard', label: 'Wildcard', genreIds: [] },
-] as const
+const MOODS: { key: MovieNightMood; label: string }[] = [
+  { key: 'crowd', label: 'Crowd pleaser' },
+  { key: 'chill', label: 'Chill' },
+  { key: 'tense', label: 'Tense' },
+  { key: 'deep', label: 'Thoughtful' },
+  { key: 'wildcard', label: 'Wildcard' },
+]
 
 const VETO_GENRES = [27, 10749, 99, 16, 28, 53, 35, 18, 878, 80]
 const RUNTIME_OPTIONS = [
-  { value: 'any', label: 'Any' },
-  { value: '110', label: '< 110m' },
-  { value: '130', label: '< 130m' },
-  { value: '160', label: '< 160m' },
-] as const
+  { value: null, label: 'Any' },
+  { value: 100, label: '1h 40m' },
+  { value: 120, label: '2h' },
+  { value: 150, label: '2h 30m' },
+]
+const BALLOT_SIZE = 10
 
-type MoodKey = typeof MOODS[number]['key']
-type RuntimeValue = typeof RUNTIME_OPTIONS[number]['value']
+const DEFAULT_FILTERS: GroupFilters = { mood: 'crowd', maxRuntime: null, vetoGenres: [], unseenOnly: true, avoidDivisive: false }
 
-type ScoredCandidate = MovieNightCandidate & {
-  displayScore: number
-  selectedSupporters: MovieNightSupport[]
-  selectedSeenBy: MovieNightCandidate['seenBy']
-  groupReason: string
+type RankedPick = GroupPick<MovieNightCandidate>
+
+function formatRuntime(minutes: number | null): string | null {
+  if (!minutes) return null
+  const hours = Math.floor(minutes / 60)
+  return hours ? `${hours}h ${minutes % 60}m` : `${minutes}m`
 }
 
-function supportIcon(type: MovieNightSupport['type']) {
-  if (type === 'watchlist') return WatchlistIcon
-  if (type === 'recommendation') return RecsIcon
-  if (type === 'top_five') return ClapperboardIcon
-  return CheckIcon
-}
-
-function genreLabels(genreIds: number[]) {
-  return genreIds
-    .map(id => GENRE_NAMES[id])
-    .filter((name): name is string => Boolean(name))
-    .slice(0, 4)
-}
-
-function moodBonus(candidate: MovieNightCandidate, mood: MoodKey) {
-  if (mood === 'wildcard') {
-    const supporterTypes = new Set(candidate.supporters.map(s => s.type)).size
-    const seenPenalty = candidate.seenBy.length > 0 ? -3 : 4
-    return supporterTypes * 2 + seenPenalty
-  }
-
-  const config = MOODS.find(m => m.key === mood)
-  if (!config) return 0
-
-  const matches = candidate.genreIds.filter(id => config.genreIds.includes(id as never)).length
-  return Math.min(12, matches * 5)
-}
-
-function buildReason(candidate: MovieNightCandidate, supporters: MovieNightSupport[], moodLabel: string) {
-  const names = [...new Set(supporters.map(s => s.username))].slice(0, 3)
-  const lead = supporters[0]
-  const people =
-    names.length === 0 ? 'the group' :
-    names.length === 1 ? names[0] :
-    `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
-
-  if (!lead) return `Fits the ${moodLabel.toLowerCase()} brief.`
-  return `${people} give this pick momentum. ${lead.note}.`
-}
-
-function scoreCandidate(
-  candidate: MovieNightCandidate,
-  selectedIds: Set<string>,
-  selectedCount: number,
-  mood: MoodKey,
-): ScoredCandidate | null {
-  const selectedSupporters = candidate.supporters.filter(s => selectedIds.has(s.userId))
-  if (selectedSupporters.length === 0) return null
-
-  const selectedSeenBy = candidate.seenBy.filter(s => selectedIds.has(s.userId))
-  const supportTotal = selectedSupporters.reduce((sum, support) => sum + support.score, 0)
-  const coverage = new Set(selectedSupporters.map(s => s.userId)).size / Math.max(selectedCount, 1)
-  const quality = candidate.voteAverage ? Math.max(0, (candidate.voteAverage - 6) * 4) : 0
-  const diversity = new Set(selectedSupporters.map(s => s.type)).size * 2
-  const bonus = moodBonus(candidate, mood)
-  const displayScore = Math.max(
-    1,
-    Math.min(99, Math.round(34 + supportTotal / Math.max(selectedCount, 1) + coverage * 18 + quality + diversity + bonus)),
-  )
-  const moodLabel = MOODS.find(m => m.key === mood)?.label ?? 'Movie Night'
-
-  return {
-    ...candidate,
-    displayScore,
-    selectedSupporters: [...selectedSupporters].sort((a, b) => b.score - a.score),
-    selectedSeenBy,
-    groupReason: buildReason(candidate, selectedSupporters, moodLabel),
-  }
+function movieFacts(movie: MovieNightCandidate): string {
+  return [
+    formatYear(movie.releaseDate),
+    formatRuntime(movie.runtime),
+    movie.genreIds.map(id => GENRE_NAMES[id]).filter(Boolean).slice(0, 2).join(', '),
+  ].filter(Boolean).join(' · ')
 }
 
 const pillClass = (active: boolean) => [
@@ -205,547 +126,444 @@ function Toggle({ label, on, onToggle }: { label: string; on: boolean; onToggle:
   )
 }
 
-function Stat({ value, label }: { value: number; label: string }) {
+/** One bar per person, so the group can see who a pick is really for. */
+function MemberFits({ pick, people }: { pick: RankedPick; people: Map<string, MovieNightParticipant> }) {
   return (
-    <div>
-      <dd className="font-display text-3xl tabular-nums text-ns-text">
-        <span key={value} className="inline-block animate-fade-up motion-reduce:animate-none">{value}</span>
-      </dd>
-      <dt className="text-sm text-ns-muted">{label}</dt>
-    </div>
+    <ul className="space-y-3" aria-label="Predicted match for each person">
+      {pick.members.map((member, index) => {
+        const person = people.get(member.userId)
+        if (!person) return null
+        return (
+          <li key={member.userId} className="flex items-center gap-3">
+            <Avatar src={person.avatarUrl} username={person.username} size="sm" />
+            <div className="min-w-0 flex-1">
+              <div className="flex items-baseline justify-between gap-3 text-sm">
+                <span className="min-w-0 truncate font-semibold text-ns-text">
+                  {person.isViewer ? 'You' : person.username}
+                  {(member.wants || member.seen) && (
+                    <span className="font-normal text-ns-muted"> · {member.seen ? 'seen it' : 'on their list'}</span>
+                  )}
+                </span>
+                <span className="tabular-nums text-ns-muted">{member.match}%</span>
+              </div>
+              <div aria-hidden="true" className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-ns-surface-3">
+                <div
+                  className={`h-full rounded-full ${member.match >= 45 ? 'bg-ns-secondary' : 'bg-ns-warning'} ${styles.meter} ${styles.barGrow}`}
+                  style={{ '--i': Math.min(index, 7), transform: `scaleX(${member.match / 100})` } as CSSProperties}
+                />
+              </div>
+            </div>
+          </li>
+        )
+      })}
+    </ul>
   )
 }
 
-function FitMeter({ value, index = 0 }: { value: number; index?: number }) {
-  const tone = value >= 85 ? 'text-ns-success' : value >= 72 ? 'text-ns-secondary-readable' : 'text-ns-muted'
-
+function TopPick({ pick, reason, people, onRemove }: {
+  pick: RankedPick
+  reason: string
+  people: Map<string, MovieNightParticipant>
+  onRemove: () => void
+}) {
+  const movie = pick.candidate
   return (
-    <div>
-      <p className={`text-sm font-semibold tabular-nums ${tone}`}>
-        <span key={value} className="inline-block animate-fade-up motion-reduce:animate-none">{value}%</span> group fit
-      </p>
-      <div aria-hidden="true" className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-ns-surface-3">
-        <div
-          className={`h-full rounded-full bg-ns-secondary ${styles.meter} ${styles.barGrow}`}
-          style={{ '--i': Math.min(index, 7), transform: `scaleX(${value / 100})` } as CSSProperties}
-        />
-      </div>
-    </div>
-  )
-}
+    <section aria-labelledby="movie-night-top-pick" className="rounded-3xl bg-ns-surface">
+      <div key={movie.tmdbId} className={`grid gap-6 p-6 sm:grid-cols-[200px_minmax(0,1fr)] sm:gap-8 sm:p-8 lg:p-10 ${styles.cardIn}`}>
+        <Link
+          href={`/movie/${movie.tmdbId}`}
+          aria-label={`Open ${movie.title}`}
+          className="group relative mx-auto block aspect-[2/3] w-40 self-start overflow-hidden rounded-xl bg-ns-surface-2 sm:w-full"
+        >
+          <Image
+            src={tmdbImageUrl(movie.posterPath, 'w342')}
+            alt=""
+            fill
+            className="object-cover transition-transform duration-500 group-hover:scale-105"
+            sizes="(max-width: 640px) 160px, 200px"
+            priority
+          />
+        </Link>
 
-function NoPicks({ hasFriends }: { hasFriends: boolean }) {
-  return (
-    <EmptyState
-      className="rounded-3xl"
-      title="No group picks yet"
-      description="Add films to watchlists, rate a few movies, or generate recommendations to build a better shared pool."
-      action={(
-        <div className="flex flex-wrap justify-center gap-3">
-          <Button href="/watchlist" variant="outline">
-            <WatchlistIcon size={15} />
-            Watchlist
-          </Button>
-          {!hasFriends && (
-            <Button href="/friends/find" variant="outline">
-              <FriendsIcon size={15} />
-              Find friends
+        <div className="min-w-0">
+          <Badge variant="success" size="md">Best for this group · {pick.groupFit}% fit</Badge>
+          <h2 id="movie-night-top-pick" className="mt-3 break-words font-display text-3xl text-ns-text sm:text-4xl">{movie.title}</h2>
+          <p className="mt-2 text-base text-ns-muted">{movieFacts(movie)}</p>
+          <p className="mt-4 max-w-xl text-base leading-relaxed text-ns-text">{reason}</p>
+          <div className="mt-6 max-w-md"><MemberFits pick={pick} people={people} /></div>
+          <div className="mt-6 flex flex-wrap gap-2">
+            <Button href={`/movie/${movie.tmdbId}`} variant="outline">View movie</Button>
+            <Button onClick={onRemove} variant="ghost">
+              <CloseIcon size={14} />
+              Not this one
             </Button>
-          )}
+          </div>
+        </div>
+      </div>
+    </section>
+  )
+}
+
+function BallotRow({ pick, rank, reason, people, onRemove }: {
+  pick: RankedPick
+  rank: number
+  reason: string
+  people: Map<string, MovieNightParticipant>
+  onRemove: () => void
+}) {
+  const [open, setOpen] = useState(false)
+  const movie = pick.candidate
+  const detailId = `movie-night-fit-${movie.tmdbId}`
+
+  return (
+    <article data-flip-id={movie.tmdbId} className="py-4">
+      <div className="grid grid-cols-[4rem_minmax(0,1fr)_auto] items-center gap-4">
+        <Link
+          href={`/movie/${movie.tmdbId}`}
+          aria-hidden="true"
+          tabIndex={-1}
+          className="relative block aspect-[2/3] overflow-hidden rounded-lg bg-ns-surface-2"
+        >
+          <Image src={tmdbImageUrl(movie.posterPath, 'w185')} alt="" fill className="object-cover" sizes="64px" />
+        </Link>
+        <div className="min-w-0">
+          <h3 className="font-heading text-lg font-bold leading-tight">
+            <Link href={`/movie/${movie.tmdbId}`} className="text-ns-text transition-colors hover:text-ns-secondary-readable">
+              <span className="tabular-nums text-ns-subtle">{rank}.</span> {movie.title}
+            </Link>
+          </h3>
+          <p className="mt-1 text-sm text-ns-muted">{movieFacts(movie)}</p>
+          <p className="mt-1 hidden text-sm leading-relaxed text-ns-muted sm:block">{reason}</p>
+          <button
+            type="button"
+            onClick={() => setOpen(value => !value)}
+            aria-expanded={open}
+            aria-controls={detailId}
+            className="-ml-2 mt-1 inline-flex min-h-11 items-center gap-1 rounded-full px-2 text-sm font-semibold text-ns-secondary-readable sm:min-h-10"
+          >
+            {pick.groupFit}% group fit
+            <ChevronIcon direction="down" size={14} className={`transition-transform duration-200 ${open ? 'rotate-180' : ''}`} />
+          </button>
+        </div>
+        <button
+          type="button"
+          onClick={onRemove}
+          aria-label={`Remove ${movie.title} from the ballot`}
+          className="flex h-11 w-11 items-center justify-center rounded-full text-ns-muted transition-colors duration-150 hover:bg-ns-surface-2 hover:text-ns-text"
+        >
+          <CloseIcon size={15} />
+        </button>
+      </div>
+      {open && (
+        <div id={detailId} className="mt-3 max-w-md sm:pl-20">
+          <p className="mb-3 text-sm leading-relaxed text-ns-muted sm:hidden">{reason}</p>
+          <MemberFits pick={pick} people={people} />
         </div>
       )}
-    />
-  )
-}
-
-function PickRow({ pick, rank }: { pick: ScoredCandidate; rank: number }) {
-  const labels = genreLabels(pick.genreIds)
-
-  return (
-    <article data-flip-id={pick.tmdbId} className="grid grid-cols-[4.5rem_minmax(0,1fr)] gap-4 py-5 sm:grid-cols-[5.5rem_minmax(0,1fr)_11rem] sm:gap-6">
-      <Link
-        href={`/movie/${pick.tmdbId}`}
-        aria-label={`Open ${pick.title}`}
-        className="group relative block aspect-[2/3] overflow-hidden rounded-xl bg-ns-surface-2"
-      >
-        <Image
-          src={tmdbImageUrl(pick.posterPath, 'w185')}
-          alt=""
-          fill
-          className="object-cover transition-transform duration-500 group-hover:scale-105"
-          sizes="88px"
-        />
-      </Link>
-
-      <div className="min-w-0">
-        <div className="flex items-start gap-2">
-          <span className="font-display text-lg leading-tight tabular-nums text-ns-subtle">{rank}</span>
-          <Link href={`/movie/${pick.tmdbId}`} className="group -my-2.5 block min-w-0 py-2.5">
-            <h3 className="line-clamp-2 font-heading text-lg font-bold leading-tight text-ns-text transition-colors group-hover:text-ns-secondary-readable">
-              {pick.title}
-            </h3>
-          </Link>
-        </div>
-
-        <p className="mt-1 text-sm text-ns-muted">
-          {[
-            formatYear(pick.releaseDate),
-            pick.runtime ? `${pick.runtime} min` : 'Runtime open',
-            pick.voteAverage ? `${pick.voteAverage.toFixed(1)} TMDb` : null,
-            labels.slice(0, 2).join(', ') || null,
-          ].filter(Boolean).join(' · ')}
-        </p>
-
-        <p className="mt-2 line-clamp-2 text-sm leading-relaxed text-ns-muted">{pick.groupReason}</p>
-
-        <div className="mt-3 flex flex-wrap items-center gap-1.5">
-          {pick.selectedSeenBy.length === 0
-            ? <Badge variant="success">New to selected group</Badge>
-            : <Badge variant="warning">{pick.selectedSeenBy.length} seen</Badge>}
-          {pick.selectedSupporters.slice(0, 3).map(support => {
-            const Icon = supportIcon(support.type)
-            return (
-              <span
-                key={`${support.userId}-${support.type}`}
-                className="inline-flex max-w-[9rem] items-center gap-1 rounded-full bg-ns-surface-2 px-2 py-0.5 text-xs text-ns-muted"
-              >
-                <Icon size={12} className="flex-shrink-0 text-ns-secondary-readable" />
-                <span className="truncate">{support.username}</span>
-              </span>
-            )
-          })}
-        </div>
-      </div>
-
-      <div className="col-span-2 flex items-center justify-between gap-4 sm:col-span-1 sm:flex-col sm:items-stretch sm:justify-center">
-        <div className="min-w-0 flex-1 sm:flex-none"><FitMeter value={pick.displayScore} index={rank - 1} /></div>
-        <Button href={`/movie/${pick.tmdbId}#spoiler-zone`} variant="ghost" size="sm" aria-label={`Spoiler zone for ${pick.title}`}>
-          <SpoilerZoneIcon size={14} />
-          Zone
-        </Button>
-      </div>
     </article>
   )
 }
 
 export default function MovieNightPlanner({ seed }: { seed: MovieNightSeed }) {
   const router = useRouter()
-  const [sessionName, setSessionName] = useState('Friday Movie Night')
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(
-    () => new Set(seed.participants.slice(0, 5).map(p => p.id)),
-  )
-  const [mood, setMood] = useState<MoodKey>('crowd')
-  const [runtime, setRuntime] = useState<RuntimeValue>('any')
-  const [unseenOnly, setUnseenOnly] = useState(true)
-  const [avoidDivisive, setAvoidDivisive] = useState(false)
-  const [vetoGenres, setVetoGenres] = useState<Set<number>>(() => new Set())
-  const [copied, setCopied] = useState(false)
+  const [sessionName, setSessionName] = useState('Movie night')
+  const [selectedIds, setSelectedIds] = useState<string[]>(() => seed.participants.map(person => person.id).slice(0, 4))
+  const [filters, setFilters] = useState<GroupFilters>(DEFAULT_FILTERS)
+  const [removedIds, setRemovedIds] = useState<number[]>([])
   const [creatingRoom, setCreatingRoom] = useState(false)
-  const [liveError, setLiveError] = useState('')
+  const [error, setError] = useState('')
   const [joinCode, setJoinCode] = useState('')
+  const [joinError, setJoinError] = useState('')
   const [filtersOpen, setFiltersOpen] = useState(false)
 
-  const selectedCount = selectedIds.size
-  const hasFriends = seed.participants.some(p => !p.isViewer)
+  const people = useMemo(() => new Map(seed.participants.map(person => [person.id, person])), [seed.participants])
+  const nameOf = (id: string) => {
+    const person = people.get(id)
+    return person?.isViewer ? 'You' : person?.username ?? 'Someone'
+  }
+  const hasFriends = seed.participants.length > 1
 
-  const ranked = useMemo(() => {
-    const maxRuntime = runtime === 'any' ? null : Number(runtime)
+  const ballot = useMemo(() => buildBallot(
+    rankForGroup(seed.candidates.filter(candidate => !removedIds.includes(candidate.tmdbId)), selectedIds, filters),
+    BALLOT_SIZE,
+  ), [filters, removedIds, seed.candidates, selectedIds])
+  const [topPick, ...others] = ballot
+  const listRef = useFlipList(others.map(pick => pick.candidate.tmdbId).join(','))
 
-    return seed.candidates
-      .map(candidate => scoreCandidate(candidate, selectedIds, selectedCount, mood))
-      .filter((candidate): candidate is ScoredCandidate => {
-        if (!candidate) return false
-        if (unseenOnly && candidate.selectedSeenBy.length > 0) return false
-        if (avoidDivisive && (candidate.voteAverage === null || candidate.voteAverage < 6.4)) return false
-        if (maxRuntime && (!candidate.runtime || candidate.runtime > maxRuntime)) return false
-        if (vetoGenres.size > 0 && candidate.genreIds.length === 0) return false
-        if (candidate.genreIds.some(id => vetoGenres.has(id))) return false
-        return true
-      })
-      .sort((a, b) => b.displayScore - a.displayScore)
-  }, [avoidDivisive, mood, runtime, seed.candidates, selectedCount, selectedIds, unseenOnly, vetoGenres])
+  const update = (change: Partial<GroupFilters>) => setFilters(current => ({ ...current, ...change }))
+  const remove = (id: number) => setRemovedIds(current => [...current, id])
 
-  const topPick = ranked[0]
-
-  function toggleParticipant(id: string) {
-    setSelectedIds(current => {
-      const next = new Set(current)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
-      return next
-    })
+  function togglePerson(id: string) {
+    setSelectedIds(current => current.includes(id) ? current.filter(value => value !== id) : [...current, id])
   }
 
   function toggleGenre(id: number) {
-    setVetoGenres(current => {
-      const next = new Set(current)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
-      return next
-    })
-  }
-
-  async function copyPlan() {
-    if (!topPick || typeof navigator === 'undefined' || !navigator.clipboard) return
-    const text = `${sessionName}: ${topPick.title} (${topPick.displayScore}% group fit) - ${topPick.groupReason}`
-    await navigator.clipboard.writeText(text)
-    setCopied(true)
-    window.setTimeout(() => setCopied(false), 1600)
+    update({ vetoGenres: filters.vetoGenres.includes(id) ? filters.vetoGenres.filter(value => value !== id) : [...filters.vetoGenres, id] })
   }
 
   async function startLiveRoom() {
-    if (ranked.length < 2 || creatingRoom) {
-      setLiveError('Choose filters that leave at least two movie picks.')
-      return
-    }
-
+    if (ballot.length < 2 || creatingRoom) return
     setCreatingRoom(true)
-    setLiveError('')
+    setError('')
     try {
       const response = await fetch('/api/movie-night/rooms', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           name: sessionName,
-          mood,
-          maxRuntime: runtime === 'any' ? null : Number(runtime),
-          vetoGenres: [...vetoGenres],
-          unseenOnly,
-          avoidDivisive,
-          candidates: ranked.slice(0, 12).map(candidate => ({
-            tmdbId:      candidate.tmdbId,
-            title:       candidate.title,
-            posterPath:  candidate.posterPath,
-            releaseDate: candidate.releaseDate,
-            genreIds:    candidate.genreIds,
-            runtime:     candidate.runtime,
-            voteAverage: candidate.voteAverage,
-            groupFit:    candidate.displayScore,
-            explanation: candidate.groupReason,
+          ...filters,
+          candidates: ballot.map(pick => ({
+            tmdbId:      pick.candidate.tmdbId,
+            title:       pick.candidate.title,
+            posterPath:  pick.candidate.posterPath,
+            releaseDate: pick.candidate.releaseDate,
+            genreIds:    pick.candidate.genreIds,
+            runtime:     pick.candidate.runtime,
+            voteAverage: pick.candidate.voteAverage,
+            groupFit:    pick.groupFit,
+            explanation: describeGroupPick(pick),
           })),
         }),
       })
       const data = await response.json()
-      if (!response.ok) throw new Error(data.error ?? 'Could not start the live room')
+      if (!response.ok) throw new Error(data.error ?? 'Could not open the room. Try again.')
 
       window.localStorage.setItem(`nospoilers:movie-night:${data.code}`, data.token)
       router.push(`/movie-night/${data.code}`)
     } catch (cause) {
-      setLiveError(cause instanceof Error ? cause.message : 'Could not start the live room')
+      setError(cause instanceof Error ? cause.message : 'Could not open the room. Try again.')
       setCreatingRoom(false)
     }
   }
 
-  function openRoomByCode() {
-    const code = joinCode.trim().toUpperCase()
-    if (code.length < 4) {
-      setLiveError('Enter a valid room code.')
+  function openRoomByCode(event: React.FormEvent) {
+    event.preventDefault()
+    if (joinCode.length !== 6) {
+      setJoinError('Room codes have 6 characters.')
       return
     }
-    router.push(`/movie-night/${code}`)
+    router.push(`/movie-night/${joinCode}`)
   }
-
-  const activeFilters = (runtime !== 'any' ? 1 : 0) + vetoGenres.size + (unseenOnly ? 1 : 0) + (avoidDivisive ? 1 : 0)
-  const rankedOrder = ranked.slice(0, 12).map(pick => pick.tmdbId).join(',')
-  const rankedListRef = useFlipList(rankedOrder)
 
   function resetFilters() {
-    setRuntime('any')
-    setUnseenOnly(false)
-    setAvoidDivisive(false)
-    setVetoGenres(new Set())
+    setFilters({ ...DEFAULT_FILTERS, mood: filters.mood })
+    setRemovedIds([])
   }
+
+  const activeFilters = (filters.maxRuntime !== null ? 1 : 0) + filters.vetoGenres.length
+    + (filters.unseenOnly ? 0 : 1) + (filters.avoidDivisive ? 1 : 0)
+  const thinProfiles = seed.participants.filter(person => selectedIds.includes(person.id) && person.signals < 5)
 
   return (
     <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:py-16">
       <PageHeader
-        title="Movie night picker."
-        description="Ranked from watchlists, recommendations, ratings, and Movie DNA across your selected group."
+        title="Movie night."
+        description="Pick who is watching. Every film is scored for each person, then ranked so nobody gets stuck with a film they will not enjoy."
         actions={(
-          <dl className="flex gap-8">
-            <Stat value={selectedCount} label="Selected" />
-            <Stat value={ranked.length} label="Fits" />
-            <Stat value={seed.candidates.length} label="Pool" />
-          </dl>
+          <form onSubmit={openRoomByCode} noValidate>
+            <div className="flex h-12 items-center rounded-full bg-ns-surface p-1 focus-within:ring-1 focus-within:ring-ns-text">
+              <input
+                value={joinCode}
+                onChange={event => { setJoinCode(event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6)); setJoinError('') }}
+                placeholder="Have a room code?"
+                aria-label="Room code"
+                aria-invalid={joinError ? true : undefined}
+                aria-describedby={joinError ? 'movie-night-join-error' : undefined}
+                autoComplete="off"
+                className="h-full w-44 min-w-0 flex-1 rounded-full bg-transparent px-4 text-base text-ns-text placeholder:text-ns-subtle focus:outline-none"
+              />
+              <button type="submit" className="h-full rounded-full bg-ns-surface-3 px-5 text-sm font-semibold text-ns-text">Join</button>
+            </div>
+            {joinError && <p id="movie-night-join-error" role="alert" className="mt-2 px-4 text-sm text-ns-danger">{joinError}</p>}
+          </form>
         )}
       />
 
-      <div className="mt-8 grid gap-4 lg:grid-cols-[minmax(0,1fr)_380px]">
-        <section className="rounded-3xl bg-ns-tile-rose p-6 sm:p-8 lg:p-10">
-          <h2 className="font-display text-3xl text-ns-text sm:text-4xl">Make it a live vote</h2>
-          <p className="mt-2 max-w-xl text-lg leading-relaxed text-ns-muted">
-            Open a lobby, gather the group, then start one private ballot for everyone at the same time.
-          </p>
-
-          <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-center">
-            <Button onClick={startLiveRoom} loading={creatingRoom} disabled={ranked.length < 2} variant="primary" size="lg">
-              <ShareIcon size={17} />
-              Open live lobby
-            </Button>
-            <div className="flex h-14 items-center rounded-full bg-ns-bg p-1 focus-within:ring-1 focus-within:ring-ns-text sm:w-64">
-              <input
-                value={joinCode}
-                onChange={event => setJoinCode(event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6))}
-                onKeyDown={event => { if (event.key === 'Enter') openRoomByCode() }}
-                placeholder="Room code"
-                aria-label="Room code"
-                className="h-full min-w-0 flex-1 rounded-full bg-transparent px-4 font-display text-base text-ns-text placeholder:font-body placeholder:text-ns-subtle focus:outline-none"
-              />
+      <section aria-labelledby="movie-night-group" className="mt-8 rounded-3xl bg-ns-surface p-6 sm:p-8">
+        <div className="flex items-center justify-between gap-3">
+          <h2 id="movie-night-group" className="font-heading text-xl font-bold text-ns-text">Who is watching?</h2>
+          <Button href="/friends/find" variant="ghost" size="sm" className="hover:bg-ns-surface-2">
+            <FriendsIcon size={15} />
+            Find friends
+          </Button>
+        </div>
+        <div className="mt-4 flex flex-wrap gap-2">
+          {seed.participants.map(person => {
+            const selected = selectedIds.includes(person.id)
+            return (
               <button
+                key={person.id}
                 type="button"
-                onClick={openRoomByCode}
-                className="h-full flex-shrink-0 rounded-full bg-ns-surface-2 px-5 text-sm font-semibold text-ns-text transition-colors duration-150 hover:bg-ns-surface-3"
+                onClick={() => togglePerson(person.id)}
+                aria-pressed={selected}
+                className={`flex min-h-14 max-w-full items-center gap-3 rounded-full py-1.5 pl-2 pr-5 text-left transition-colors duration-150 ${selected ? 'bg-ns-text text-ns-bg' : 'bg-ns-surface-2 text-ns-text hover:bg-ns-surface-3'}`}
               >
-                Join
+                <Avatar src={person.avatarUrl} username={person.username} size="sm" />
+                <span className="min-w-0">
+                  <span className="block truncate text-sm font-semibold">{person.isViewer ? 'You' : person.username}</span>
+                  <span className={`block truncate text-xs ${selected ? 'text-ns-bg' : 'text-ns-muted'}`}>
+                    {person.topGenres.slice(0, 2).join(', ') || 'No taste data yet'}
+                  </span>
+                </span>
+                {selected && <CheckIcon size={15} className="flex-shrink-0" />}
               </button>
-            </div>
-          </div>
+            )
+          })}
+        </div>
+        {!hasFriends && (
+          <p className="mt-4 max-w-2xl text-sm leading-relaxed text-ns-muted">
+            Watching with others? Open a room below and share the code. When voting starts, the ballot is rebuilt for every signed-in member who joined.
+          </p>
+        )}
+        {thinProfiles.length > 0 && (
+          <p className="mt-4 text-sm text-ns-muted">
+            We know very little about {thinProfiles.map(person => nameOf(person.id) === 'You' ? 'your taste' : `${person.username}'s taste`).join(' and ')}, so those matches are rough. Rating a few films fixes that.
+          </p>
+        )}
 
-          {liveError && (
-            <p role="alert" className="mt-4 animate-fade-up text-sm font-semibold text-ns-danger motion-reduce:animate-none">
-              {liveError}
-            </p>
-          )}
-        </section>
+        <h2 className="mt-7 font-heading text-xl font-bold text-ns-text">What is the mood?</h2>
+        <div className="mt-3 flex flex-wrap gap-2">
+          {MOODS.map(option => (
+            <button
+              key={option.key}
+              type="button"
+              onClick={() => update({ mood: option.key })}
+              aria-pressed={filters.mood === option.key}
+              className={pillClass(filters.mood === option.key)}
+            >
+              {option.label}
+            </button>
+          ))}
+          <button
+            type="button"
+            onClick={() => setFiltersOpen(open => !open)}
+            aria-expanded={filtersOpen}
+            aria-controls="movie-night-filters"
+            className="inline-flex min-h-11 items-center gap-2 rounded-full px-4 text-sm font-semibold text-ns-text transition-colors duration-150 hover:bg-ns-surface-2"
+          >
+            <FilterIcon size={16} />
+            Limits
+            {activeFilters > 0 && <span className="rounded-full bg-ns-accent px-2 text-xs tabular-nums text-ns-secondary-foreground">{activeFilters}</span>}
+            <ChevronIcon direction="down" size={15} className={`transition-transform duration-200 ${filtersOpen ? 'rotate-180' : ''}`} />
+          </button>
+        </div>
 
-        <MovieNightIcebreaker
-          players={seed.participants
-            .filter(participant => selectedIds.has(participant.id))
-            .map(participant => ({
-              id: participant.id,
-              label: participant.isViewer ? 'You' : participant.username,
-            }))}
-        />
-      </div>
-
-      <div className="mt-6 grid grid-cols-1 items-start gap-6 lg:grid-cols-[340px_minmax(0,1fr)]">
-        <aside className="rounded-3xl bg-ns-surface p-6 lg:sticky lg:top-24 lg:max-h-[calc(100dvh-7rem)] lg:overflow-y-auto">
-          <div className="space-y-7">
-            <Input
-              id="movie-night-name"
-              label="Session"
-              value={sessionName}
-              onChange={event => setSessionName(event.target.value)}
-            />
-
-            <section>
-              <div className="mb-2 flex items-center justify-between">
-                <h2 className="font-heading text-lg font-bold text-ns-text">Group</h2>
-                <Button href="/friends/find" variant="ghost" size="sm">
-                  <FriendsIcon size={14} />
-                  Add
-                </Button>
-              </div>
-
-              <div className="-mx-2 space-y-1">
-                {seed.participants.map(participant => {
-                  const selected = selectedIds.has(participant.id)
-                  return (
-                    <button
-                      key={participant.id}
-                      type="button"
-                      onClick={() => toggleParticipant(participant.id)}
-                      aria-pressed={selected}
-                      className={`flex min-h-14 w-full items-center gap-3 rounded-xl px-2 py-2 text-left transition-colors duration-150 ${selected ? 'bg-ns-surface-2' : 'hover:bg-ns-surface-2'}`}
-                    >
-                      <Avatar src={participant.avatarUrl} username={participant.username} size="sm" />
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-sm font-semibold text-ns-text">
-                          {participant.isViewer ? 'You' : participant.username}
-                        </span>
-                        <span className="block truncate text-xs text-ns-muted">
-                          {participant.topGenres.length ? participant.topGenres.join(', ') : 'Building taste profile'}
-                        </span>
-                      </span>
-                      <span
-                        aria-hidden="true"
-                        className={`flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full transition-colors duration-150 ${selected ? 'bg-ns-secondary text-ns-secondary-foreground' : 'bg-ns-surface-3 text-transparent'}`}
-                      >
-                        <CheckIcon size={13} />
-                      </span>
-                    </button>
-                  )
-                })}
-              </div>
-            </section>
-
-            <section>
-              <h2 className="mb-3 font-heading text-lg font-bold text-ns-text">Mood</h2>
+        {filtersOpen && (
+          <div id="movie-night-filters" className="mt-6 grid gap-6 border-t border-ns-border pt-6 lg:grid-cols-3">
+            <div>
+              <h3 className="mb-3 text-sm font-semibold text-ns-text">Longest runtime</h3>
               <div className="flex flex-wrap gap-2">
-                {MOODS.map(option => (
+                {RUNTIME_OPTIONS.map(option => (
                   <button
-                    key={option.key}
+                    key={option.label}
                     type="button"
-                    onClick={() => setMood(option.key)}
-                    aria-pressed={mood === option.key}
-                    className={pillClass(mood === option.key)}
+                    onClick={() => update({ maxRuntime: option.value })}
+                    aria-pressed={filters.maxRuntime === option.value}
+                    className={pillClass(filters.maxRuntime === option.value)}
                   >
                     {option.label}
                   </button>
                 ))}
               </div>
-            </section>
-
-            <button
-              type="button"
-              onClick={() => setFiltersOpen(open => !open)}
-              aria-expanded={filtersOpen}
-              aria-controls="movie-night-filters"
-              className="flex min-h-12 w-full items-center justify-between rounded-full bg-ns-surface-2 px-5 text-sm font-semibold text-ns-text transition-colors duration-150 hover:bg-ns-surface-3 lg:hidden"
-            >
-              <span className="flex items-center gap-2">
-                <FilterIcon size={16} />
-                More filters
-                {activeFilters > 0 && <span className="rounded-full bg-ns-accent px-2 text-xs tabular-nums text-ns-secondary-foreground">{activeFilters}</span>}
-              </span>
-              <ChevronIcon direction="down" size={16} className={`transition-transform duration-200 ${filtersOpen ? 'rotate-180' : ''}`} />
-            </button>
-
-            <div id="movie-night-filters" className={`space-y-7 ${filtersOpen ? 'animate-fade-up motion-reduce:animate-none' : 'hidden'} lg:block`}>
-              <section>
-                <h2 className="mb-3 font-heading text-lg font-bold text-ns-text">Runtime</h2>
-                <div className="grid grid-cols-4 gap-1 rounded-full bg-ns-surface-2 p-1">
-                  {RUNTIME_OPTIONS.map(option => (
+            </div>
+            <div>
+              <h3 className="mb-3 text-sm font-semibold text-ns-text">Not tonight</h3>
+              <div className="flex flex-wrap gap-2">
+                {VETO_GENRES.map(id => {
+                  const active = filters.vetoGenres.includes(id)
+                  return (
                     <button
-                      key={option.value}
+                      key={id}
                       type="button"
-                      onClick={() => setRuntime(option.value)}
-                      aria-pressed={runtime === option.value}
-                      className={`min-h-10 whitespace-nowrap rounded-full px-1 text-xs font-semibold transition-colors duration-150 ${runtime === option.value ? 'bg-ns-text text-ns-bg' : 'text-ns-muted hover:text-ns-text'}`}
+                      onClick={() => toggleGenre(id)}
+                      aria-pressed={active}
+                      className={`inline-flex min-h-11 items-center gap-1.5 rounded-full px-4 text-sm font-semibold transition-colors duration-150 ${active ? 'bg-ns-danger/10 text-ns-danger' : 'bg-ns-surface-2 text-ns-muted hover:bg-ns-surface-3 hover:text-ns-text'}`}
                     >
-                      {option.label}
+                      {active && <CloseIcon size={12} />}
+                      {GENRE_NAMES[id]}
                     </button>
-                  ))}
-                </div>
-              </section>
-
-              <section>
-                <h2 className="mb-3 font-heading text-lg font-bold text-ns-text">Veto genres</h2>
-                <div className="flex flex-wrap gap-2">
-                  {VETO_GENRES.map(id => {
-                    const active = vetoGenres.has(id)
-                    return (
-                      <button
-                        key={id}
-                        type="button"
-                        onClick={() => toggleGenre(id)}
-                        aria-pressed={active}
-                        className={`inline-flex min-h-11 items-center gap-1.5 rounded-full px-4 text-sm font-semibold transition-colors duration-150 ${active ? 'bg-ns-danger/10 text-ns-danger' : 'bg-ns-surface-2 text-ns-muted hover:bg-ns-surface-3 hover:text-ns-text'}`}
-                      >
-                        {active && <CloseIcon size={12} />}
-                        {GENRE_NAMES[id]}
-                      </button>
-                    )
-                  })}
-                </div>
-              </section>
-
-              <section className="divide-y divide-ns-border">
-                <Toggle label="No one selected has seen it" on={unseenOnly} onToggle={() => setUnseenOnly(v => !v)} />
-                <Toggle label="Avoid low consensus picks" on={avoidDivisive} onToggle={() => setAvoidDivisive(v => !v)} />
-              </section>
+                  )
+                })}
+              </div>
+            </div>
+            <div className="divide-y divide-ns-border">
+              <Toggle label="Only films nobody has seen" on={filters.unseenOnly} onToggle={() => update({ unseenOnly: !filters.unseenOnly })} />
+              <Toggle label="Skip films anyone may dislike" on={filters.avoidDivisive} onToggle={() => update({ avoidDivisive: !filters.avoidDivisive })} />
             </div>
           </div>
-        </aside>
+        )}
+      </section>
 
+      <div className="mt-6 grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
         <div className="min-w-0 space-y-6">
-          {topPick ? (
-            <section className="overflow-hidden rounded-3xl bg-ns-surface">
-              <div key={topPick.tmdbId} className={`grid gap-6 p-6 sm:grid-cols-[200px_minmax(0,1fr)] sm:gap-8 sm:p-8 lg:grid-cols-[260px_minmax(0,1fr)] lg:p-10 ${styles.cardIn}`}>
-                <Link
-                  href={`/movie/${topPick.tmdbId}`}
-                  aria-label={`Open ${topPick.title}`}
-                  className="group relative mx-auto block aspect-[2/3] w-48 overflow-hidden rounded-xl bg-ns-surface-2 shadow-2xl sm:w-full"
-                >
-                  <Image
-                    src={tmdbImageUrl(topPick.posterPath, 'w342')}
-                    alt=""
-                    fill
-                    className="object-cover transition-transform duration-500 group-hover:scale-105"
-                    sizes="(max-width: 640px) 192px, 260px"
-                    priority
-                  />
-                </Link>
-
-                <div className="flex min-w-0 flex-col justify-center">
-                  <div><Badge variant="success" size="md">Best fit</Badge></div>
-                  <h2 className="mt-3 break-words font-display text-3xl text-ns-text sm:text-5xl">{topPick.title}</h2>
-                  <div className="mt-4 max-w-sm"><FitMeter value={topPick.displayScore} /></div>
-                  <p className="mt-4 max-w-xl text-base leading-relaxed text-ns-muted">{topPick.groupReason}</p>
-
-                  <dl className="mt-5 grid max-w-md grid-cols-4 gap-2">
-                    {[
-                      ['Year', formatYear(topPick.releaseDate)],
-                      ['Minutes', topPick.runtime ? `${topPick.runtime}` : 'Any'],
-                      ['Signals', `${topPick.selectedSupporters.length}`],
-                      ['Seen', `${topPick.selectedSeenBy.length}`],
-                    ].map(([label, value]) => (
-                      <div key={label} className="min-w-0">
-                        <dd className="truncate font-display text-xl tabular-nums text-ns-text">{value}</dd>
-                        <dt className="text-xs text-ns-muted">{label}</dt>
-                      </div>
-                    ))}
-                  </dl>
-
-                  <div className="mt-5 flex flex-wrap gap-2">
-                    {genreLabels(topPick.genreIds).map(label => <Badge key={label} variant="muted" size="md">{label}</Badge>)}
-                    {genreLabels(topPick.genreIds).length === 0 && <Badge variant="muted" size="md">Genre flexible</Badge>}
-                  </div>
-
-                  {topPick.selectedSupporters.length > 0 && (
-                    <ul className="mt-5 space-y-2">
-                      {topPick.selectedSupporters.slice(0, 5).map(support => {
-                        const Icon = supportIcon(support.type)
-                        return (
-                          <li key={`${support.userId}-${support.type}`} className="flex items-start gap-2 text-sm text-ns-muted">
-                            <Icon size={15} className="mt-0.5 flex-shrink-0 text-ns-secondary-readable" />
-                            <span className="min-w-0">{support.note}</span>
-                          </li>
-                        )
-                      })}
-                    </ul>
-                  )}
-
-                  <div className="mt-6 flex flex-wrap gap-2">
-                    <Button href={`/movie/${topPick.tmdbId}`} variant="outline">
-                      <FilmIcon size={15} />
-                      Open
-                    </Button>
-                    <Button onClick={copyPlan} variant="ghost">
-                      {copied ? <CheckIcon size={15} /> : <ShareIcon size={15} />}
-                      {copied ? 'Copied' : 'Share'}
-                    </Button>
-                  </div>
-                </div>
-              </div>
-            </section>
+          {selectedIds.length === 0 ? (
+            <EmptyState className="rounded-3xl" title="Choose who is watching" description="Select at least one person above to see picks." />
+          ) : topPick ? (
+            <TopPick
+              pick={topPick}
+              reason={explainGroupPick(topPick, nameOf)}
+              people={people}
+              onRemove={() => remove(topPick.candidate.tmdbId)}
+            />
           ) : seed.candidates.length === 0 ? (
-            <NoPicks hasFriends={hasFriends} />
+            <EmptyState
+              className="rounded-3xl"
+              title="No picks yet"
+              description="Rate a few films or save some to your watchlist, and picks for your group will appear here."
+              action={<Button href="/ratings">Rate films</Button>}
+            />
           ) : (
             <EmptyState
               className="rounded-3xl"
-              title="No matches under these filters"
-              description="Relax the runtime, veto, or unseen filters to reopen the pool."
-              action={<Button onClick={resetFilters} variant="outline">Reset filters</Button>}
+              title="Nothing fits those limits"
+              description="Every film was ruled out by a runtime, genre, or already-seen limit."
+              action={<Button onClick={resetFilters} variant="outline">Clear limits</Button>}
             />
           )}
 
-          {ranked.length > 0 && (
-            <section className="ns-reveal rounded-3xl bg-ns-surface px-5 py-6 sm:px-8 sm:py-8">
-              <div className="flex items-baseline justify-between gap-3">
-                <h2 className="font-display text-2xl text-ns-text sm:text-3xl">Ranked picks</h2>
-                <span className="text-sm tabular-nums text-ns-muted">{ranked.length} movies</span>
-              </div>
-              <ol ref={rankedListRef} className="mt-2 divide-y divide-ns-border">
-                {ranked.slice(0, 12).map((pick, index) => (
-                  <li key={pick.tmdbId}>
-                    <PickRow pick={pick} rank={index + 1} />
+          {others.length > 0 && (
+            <section aria-labelledby="movie-night-ballot" className="rounded-3xl bg-ns-surface px-5 py-6 sm:px-8 sm:py-8">
+              <h2 id="movie-night-ballot" className="font-display text-2xl text-ns-text sm:text-3xl">Also on the ballot</h2>
+              <p className="mt-1 text-sm text-ns-muted">A mix with something for each person. Remove a film and the next best takes its place.</p>
+              <ol ref={listRef} className="mt-3 divide-y divide-ns-border">
+                {others.map((pick, index) => (
+                  <li key={pick.candidate.tmdbId}>
+                    <BallotRow
+                      pick={pick}
+                      rank={index + 2}
+                      reason={explainGroupPick(pick, nameOf)}
+                      people={people}
+                      onRemove={() => remove(pick.candidate.tmdbId)}
+                    />
                   </li>
                 ))}
               </ol>
             </section>
           )}
         </div>
+
+        <aside className="space-y-6 lg:sticky lg:top-24">
+          <section className="rounded-3xl bg-ns-tile-rose p-6 sm:p-8">
+            <h2 className="font-display text-2xl text-ns-text">Cannot agree? Vote.</h2>
+            <p className="mt-2 text-base leading-relaxed text-ns-muted">
+              Everyone votes in private on their own phone. Friends without an account can join too.
+            </p>
+            <div className="mt-5">
+              <Input id="movie-night-name" label="Room name" value={sessionName} maxLength={40} onChange={event => setSessionName(event.target.value)} />
+            </div>
+            <Button onClick={startLiveRoom} loading={creatingRoom} disabled={ballot.length < 2} size="lg" className="mt-4 w-full">
+              Open a voting room
+              <ArrowRightIcon size={17} />
+            </Button>
+            {error && <p role="alert" className="mt-3 text-sm font-semibold text-ns-danger">{error}</p>}
+          </section>
+
+          <MovieNightIcebreaker
+            players={seed.participants
+              .filter(person => selectedIds.includes(person.id))
+              .map(person => ({ id: person.id, label: person.isViewer ? 'You' : person.username }))}
+          />
+        </aside>
       </div>
     </div>
   )
