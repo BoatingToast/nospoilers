@@ -220,8 +220,9 @@ export function preferenceScoreAdjustment(
     if (profile.toneScale !== null) score += closeness(dna.darknessScore, profile.toneScale, 6)
     if (profile.escapism !== null) score += closeness(11 - dna.realismScore, profile.escapism, 6)
     if (profile.emotionalIntensity !== null) score += closeness(dna.emotionalImpactScore, profile.emotionalIntensity, 6)
-    score += closeness(dna.complexityScore, profile.complexity, 4)
-    score += closeness(dna.suspenseScore, profile.plotTwists, 3)
+    // These two sliders default to 5, which means "no preference", not "average".
+    if (profile.complexity !== 5) score += closeness(dna.complexityScore, profile.complexity, 4)
+    if (profile.plotTwists !== 5) score += closeness(dna.suspenseScore, profile.plotTwists, 3)
 
     const candidateIntensity = clamp(
       (dna.emotionalImpactScore + dna.suspenseScore + dna.darknessScore + dna.actionScore) / 4,

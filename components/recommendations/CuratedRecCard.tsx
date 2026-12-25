@@ -8,7 +8,6 @@ import AddToWatchlistButton from '@/components/watchlist/AddToWatchlistButton'
 import AddToCollectionButton from '@/components/collections/AddToCollectionButton'
 import PosterImage from '@/components/discover/PosterImage'
 import GrowBar from '@/components/movie/GrowBar'
-import Badge from '@/components/ui/Badge'
 import type { EnrichedRec } from '@/services/curated-recs'
 
 const WhyModal = dynamic(() => import('./WhyModal'), { ssr: false })
@@ -64,16 +63,8 @@ export default function CuratedRecCard({ rec }: Props) {
               ? `You rated ${strongestRating.title} ${strongestRating.score}`
               : likedPick
                 ? `You liked ${likedPick}`
-                : `Like ${strongestFavorite}`}
+                : `Because you like ${strongestFavorite}`}
           </p>
-        )}
-
-        {rec.matchedTraits.length > 0 && (
-          <div className="mt-2 flex flex-wrap gap-1">
-            {rec.matchedTraits.slice(0, 3).map(trait => (
-              <Badge key={trait.trait}>{trait.trait}</Badge>
-            ))}
-          </div>
         )}
 
         <div className="mt-auto flex items-center gap-1.5 pt-3">

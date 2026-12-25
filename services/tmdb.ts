@@ -16,6 +16,7 @@ import type {
 } from '@/lib/movie-uploads'
 import { selectAutomaticMovieMatch } from '@/lib/movie-matching'
 import { createBoundedAsyncCache } from '@/lib/bounded-async-cache'
+import type { MovieFacts } from '@/lib/recommender/engine'
 
 // The override keeps browser tests hermetic by pointing them at a local TMDb
 // fixture server. Production continues to use TMDb unless explicitly configured.
@@ -133,17 +134,56 @@ async function tmdbFetch<T>(
 // Reuse public candidate data across all recommendation surfaces in a warm
 // instance. Next's fetch data cache still supplies the cross-instance cache.
 const recommendationCatalog = createBoundedAsyncCache<TMDbSearchResponse>(256, 5 * 60_000)
-const movieRuntimes = createBoundedAsyncCache<number | null>(2_048, 24 * 60 * 60_000)
+const movieTasteFacts = createBoundedAsyncCache<MovieTasteFacts>(1_500, 6 * 60 * 60_000)
 
 function cachedRecommendationList(path: string, params: Record<string, string> = {}) {
   const key = `${path}:${JSON.stringify(params)}`
   return recommendationCatalog.get(key, () => tmdbFetch<TMDbSearchResponse>(path, params))
 }
 
-export function getMovieRuntime(id: number): Promise<number | null> {
-  return movieRuntimes.get(String(id), async () => {
-    const movie = await getMovieById(id)
-    return typeof movie.runtime === 'number' && movie.runtime > 0 ? movie.runtime : null
+type DetailWithTasteFacts = Omit<TMDbMovieDetail, 'genre_ids'> & {
+  keywords?: { keywords?: { name: string }[] }
+  credits?: Partial<TMDbCredits>
+  recommendations?: { results?: { id: number }[] }
+  similar?: { results?: { id: number }[] }
+}
+
+export interface MovieTasteFacts {
+  facts: MovieFacts
+  /** Listings for the films this one leads to, so they can be scored too. */
+  related: TMDbMovie[]
+}
+
+/** Everything the taste engine needs about one film, in a single request. */
+export function getMovieTasteFacts(id: number): Promise<MovieTasteFacts> {
+  return movieTasteFacts.get(String(id), async () => {
+    const movie = await tmdbFetch<DetailWithTasteFacts>(
+      `/movie/${id}`,
+      { append_to_response: 'keywords,credits,recommendations,similar' },
+      86_400,
+    )
+    const recommendations = (movie.recommendations?.results ?? []) as TMDbMovie[]
+    const similar = (movie.similar?.results ?? []) as TMDbMovie[]
+    return {
+      facts: {
+        id: movie.id,
+        title: movie.title,
+        posterPath: movie.poster_path,
+        releaseDate: movie.release_date || null,
+        genreIds: (movie.genres ?? []).map(genre => genre.id),
+        voteAverage: movie.vote_average ?? 0,
+        voteCount: movie.vote_count ?? 0,
+        popularity: movie.popularity ?? 0,
+        language: movie.original_language ?? null,
+        runtime: movie.runtime && movie.runtime > 0 ? movie.runtime : null,
+        keywords: (movie.keywords?.keywords ?? []).map(keyword => keyword.name.toLowerCase()),
+        directors: (movie.credits?.crew ?? []).filter(person => person.job === 'Director').map(person => person.name),
+        cast: (movie.credits?.cast ?? []).slice(0, 8).map(person => person.name),
+        recommendedIds: recommendations.map(item => item.id),
+        similarIds: similar.map(item => item.id),
+      },
+      related: [...recommendations, ...similar],
+    }
   })
 }
 

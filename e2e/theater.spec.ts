@@ -65,7 +65,7 @@ test('a required rating survives reload and Escape, then unlocks after submissio
   await page.route('**/api/theater/fixture', async route => {
     if (route.request().method() === 'POST') {
       const body = route.request().postDataJSON()
-      expect(body.action).toBe('rate')
+      expect(body.action).toBe('feedback')
       expect(body.rating).toBe(4)
       if (failSubmission) { failSubmission = false; await route.fulfill({ status: 503, json: { error: 'Try submitting again.' } }); return }
       rated = true
@@ -81,11 +81,11 @@ test('a required rating survives reload and Escape, then unlocks after submissio
   await expect(dialog).toBeVisible()
   await page.reload()
   await expect(dialog).toBeVisible()
-  await expect(dialog.getByRole('button', { name: 'Submit rating & finish' })).toBeDisabled()
+  await expect(dialog.getByRole('button', { name: 'Send private feedback' })).toBeDisabled()
   await dialog.getByRole('radio', { name: '4 stars' }).check()
-  await dialog.getByRole('button', { name: 'Submit rating & finish' }).click()
+  await dialog.getByRole('button', { name: 'Send private feedback' }).click()
   await expect(dialog.getByRole('alert')).toContainText('Try submitting again.')
-  await dialog.getByRole('button', { name: 'Submit rating & finish' }).click()
+  await dialog.getByRole('button', { name: 'Send private feedback' }).click()
   await expect(dialog).not.toBeVisible()
   await expect(page.getByText('Thank you for your 4-star rating.')).toBeVisible()
 })

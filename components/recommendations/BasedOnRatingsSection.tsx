@@ -8,7 +8,8 @@ import type { RatingRec } from '@/types'
 
 // ─── Main section ─────────────────────────────────────────────────────────────
 
-export default function BasedOnRatingsSection() {
+/** `hiddenIds` are films already shown on another shelf of the same page. */
+export default function BasedOnRatingsSection({ hiddenIds = [] }: { hiddenIds?: number[] }) {
   const [recs,    setRecs]    = useState<RatingRec[]>([])
   const [loading, setLoading] = useState(true)
 
@@ -20,14 +21,16 @@ export default function BasedOnRatingsSection() {
       .finally(() => setLoading(false))
   }, [])
 
+  const visible = recs.filter(rec => !hiddenIds.includes(rec.tmdbId))
+
   // If not loading and no results — section is invisible (user has no high-rated films yet)
-  if (!loading && recs.length === 0) return null
+  if (!loading && visible.length === 0) return null
 
   const heading = (
     <>
       <h2 className="font-display text-3xl text-ns-text sm:text-4xl">Based on your ratings</h2>
       <p className="mt-1.5 text-base text-ns-muted">
-        Films TMDb recommends based on movies you&apos;ve rated 85 or higher
+        More picks linked to the films you scored highest
       </p>
     </>
   )
@@ -52,7 +55,7 @@ export default function BasedOnRatingsSection() {
   return (
     <section className="ns-reveal">
       <PosterRail label="Based on your ratings" controlsLabel="rating picks" heading={heading}>
-        {recs.map(rec => (
+        {visible.map(rec => (
           <div key={rec.tmdbId} className="w-36 flex-shrink-0 snap-start">
             <PosterTile
               href={`/movie/${rec.tmdbId}`}

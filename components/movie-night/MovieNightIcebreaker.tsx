@@ -99,11 +99,11 @@ export default function MovieNightIcebreaker({ players }: Props) {
         <div>
           <h2 className="font-display text-2xl text-ns-text">Movie Night Spotlight</h2>
           <p className="mt-2 text-base leading-relaxed text-ns-muted">
-            Pass one screen around for a quick icebreaker before opening a live voting room.
+            A one-minute icebreaker. Pass one phone around and vote on each other.
           </p>
           {gamePlayers.length < 2 && (
             <p className="mt-2 text-sm text-ns-warning">
-              Select at least two people in the Group panel to play.
+              Select at least two people to play.
             </p>
           )}
         </div>

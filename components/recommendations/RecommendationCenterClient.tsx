@@ -33,32 +33,32 @@ const SECTIONS: SectionConfig[] = [
   {
     key:     'weThinkYoudLike',
     title:   "We think you'll like",
-    tagline: 'Your highest-confidence personalised picks',
+    tagline: 'The films we are most confident you will enjoy',
     empty:   'Add more favorite films to unlock personalised picks.',
   },
   {
     key:     'similarToFavorites',
     title:   'Similar to your favorites',
-    tagline: 'Films tied directly to movies you already love',
+    tagline: 'Closely linked to the films you named as favorites',
     empty:   'Complete your taste profile to see films like your favorites.',
   },
   {
     key:     'dnaBasedPicks',
-    title:   'Based on your DNA',
-    tagline: 'Matched to your top cinematic taste dimensions',
+    title:   'In your usual tone',
+    tagline: 'Films with the feel you score highest',
     empty:   'Build your taste profile to unlock DNA-based picks.',
   },
   {
     key:     'expandYourTaste',
     title:   'Expand your taste',
-    tagline: 'Step outside your comfort zone — you might love these',
+    tagline: 'Genres you rarely pick, chosen to be an easy way in',
     empty:   'Rate more films to discover where your taste can grow.',
   },
   {
     key:     'rediscoverClassics',
     title:   'Rediscover classics',
-    tagline: 'Pre-1990 masterpieces that match your DNA',
-    empty:   'No classics match your current DNA profile.',
+    tagline: 'Acclaimed films from before 1990',
+    empty:   'No classics match your taste yet.',
   },
 ]
 
@@ -243,6 +243,8 @@ export default function RecommendationCenterClient() {
       groups.dnaBasedPicks.length + groups.expandYourTaste.length + groups.rediscoverClassics.length
     : 0
 
+  const shownIds = groups ? SECTIONS.flatMap(section => groups[section.key].map(rec => rec.tmdbId)) : []
+
   return (
     <div className="mx-auto max-w-7xl space-y-12 px-4 pb-16 pt-8 sm:px-6 sm:pt-12 lg:space-y-16 lg:pb-24">
       <div className="space-y-6">
@@ -256,7 +258,7 @@ export default function RecommendationCenterClient() {
                   ? 'Your personalised picks could not be loaded'
                   : totalPicks === 0
                     ? 'Your recommendation profile is ready for more movie signals'
-                    : `${totalPicks} personalised recommendations powered by your Movie DNA`}
+                    : `${totalPicks} films picked from your ratings, favorites, and feedback`}
             </span>
           }
         />
@@ -276,17 +278,6 @@ export default function RecommendationCenterClient() {
           onFeedback={handleFeedback}
         />
       ) : null}
-
-      {/* Movie DNA teaser, the same card used on the Dashboard and profiles */}
-      {(dnaLoading || dnaProfile) && (
-        <Panel className="rounded-3xl p-6 sm:p-8">
-          <MovieDNACard profile={dnaProfile} loading={dnaLoading} compact />
-        </Panel>
-      )}
-
-      <BasedOnRatingsSection />
-
-      <FriendRecs />
 
       {/* Recommendation shelves */}
       {recommendations.status === 'error' ? (
@@ -332,6 +323,10 @@ export default function RecommendationCenterClient() {
         </div>
       )}
 
+      {!recLoading && <BasedOnRatingsSection hiddenIds={shownIds} />}
+
+      <FriendRecs />
+
       {/* Personas */}
       {perLoading ? (
         <div aria-busy="true">
@@ -340,6 +335,13 @@ export default function RecommendationCenterClient() {
         </div>
       ) : (
         <RecPersonaSection personas={personas} />
+      )}
+
+      {/* Movie DNA teaser, the same card used on the Dashboard and profiles */}
+      {(dnaLoading || dnaProfile) && (
+        <Panel className="rounded-3xl p-6 sm:p-8">
+          <MovieDNACard profile={dnaProfile} loading={dnaLoading} compact />
+        </Panel>
       )}
     </div>
   )

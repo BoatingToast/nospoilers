@@ -1,155 +1,92 @@
-/**
- * Friend-Based Recommendations
- * ─────────────────────────────
- * "Because Your Friends Loved It"
- *
- * Algorithm:
- *   1. Collect all high-rated movies (≥80) from all friends
- *   2. Exclude movies the current user has already seen/rated/watchlisted
- *   3. Score each candidate by: (a) how many friends loved it, (b) DNA match
- *   4. Return top results with friend attribution
- */
-
 import { prisma } from '@/lib/db'
+import { buildTasteModel, type MovieFacts } from '@/lib/recommender/engine'
 import { getFriendIds } from './friends'
-import { computeMovieVibe } from './movie-vibe'
-import type { DNAScores } from '@/types'
+import { expandEvidence, isAllowed, loadTasteContext, mapLimited, scoreForContext } from './taste-engine'
+import { getMovieTasteFacts } from './tmdb'
 
 const FRIEND_RATING_THRESHOLD = 80
+/** Loved films followed for this shelf. It shares the page with larger ones. */
+const ANCHORS = 10
+const DETAIL_LIMIT = 24
+/** Each extra friend who loved a film is worth a few points of match. */
+const POINTS_PER_EXTRA_FRIEND = 4
 
 export interface FriendRec {
   tmdbId:     number
   title:      string
   posterPath: string | null
-  matchScore: number   // DNA match 0-100
+  /** 1-99, how likely this member is to enjoy it. */
+  matchScore: number
   friendRatings: { username: string; score: number }[]
   explanation: string
 }
 
-function dnaSimilarity(a: DNAScores, b: DNAScores): number {
-  const keys = Object.keys(a) as (keyof DNAScores)[]
-  const mae  = keys.reduce((s, k) => s + Math.abs(a[k] - b[k]), 0) / keys.length
-  return Math.round(Math.max(0, 100 - (mae / 9) * 100))
-}
-
+/** Films friends loved, ordered by how well they suit this member. */
 export async function getFriendRecs(userId: string, limit = 12): Promise<FriendRec[]> {
-  const [friendIds, profile, seen] = await Promise.all([
-    getFriendIds(userId),
-    prisma.tasteProfile.findUnique({ where: { userId } }),
-    // Build set of movies user has interacted with
-    Promise.all([
-      prisma.movieRating.findMany({ where: { userId }, select: { tmdbId: true } }),
-      prisma.watchlistItem.findMany({ where: { userId }, select: { tmdbId: true } }),
-      prisma.onboardingMovie.findMany({ where: { userId }, select: { tmdbId: true } }),
-    ]),
-  ])
+  const [friendIds, context] = await Promise.all([getFriendIds(userId), loadTasteContext(userId)])
+  if (friendIds.length === 0 || !context) return []
 
-  if (friendIds.length === 0 || !profile) return []
-
-  const seenIds = new Set<number>([
-    ...seen[0].map(r => r.tmdbId),
-    ...seen[1].map(w => w.tmdbId),
-    ...seen[2].map(o => o.tmdbId),
-  ])
-
-  const userDNA: DNAScores = {
-    suspenseScore:        profile.suspenseScore,
-    emotionalImpactScore: profile.emotionalImpactScore,
-    complexityScore:      profile.complexityScore,
-    humorScore:           profile.humorScore,
-    realismScore:         profile.realismScore,
-    actionScore:          profile.actionScore,
-    darknessScore:        profile.darknessScore,
-  }
-
-  // Get friend ratings + usernames
-  const [friendRatings, friendUsers] = await Promise.all([
-    prisma.movieRating.findMany({
-      where: { userId: { in: friendIds }, score: { gte: FRIEND_RATING_THRESHOLD } },
-      select: { userId: true, tmdbId: true, title: true, posterPath: true, score: true },
-      orderBy: { score: 'desc' },
-    }),
-    prisma.user.findMany({
-      where:  { id: { in: friendIds } },
-      select: { id: true, username: true },
-    }),
-  ])
-
-  const usernameMap = new Map(friendUsers.map(u => [u.id, u.username]))
-
-  // Aggregate by tmdbId
-  interface Candidate {
-    tmdbId:        number
-    title:         string
-    posterPath:    string | null
-    friendRatings: { username: string; score: number }[]
-  }
-
-  const candidateMap = new Map<number, Candidate>()
-
-  for (const r of friendRatings) {
-    if (seenIds.has(r.tmdbId)) continue
-    const username = usernameMap.get(r.userId) ?? 'friend'
-    const existing = candidateMap.get(r.tmdbId)
-    if (existing) {
-      existing.friendRatings.push({ username, score: r.score })
-    } else {
-      candidateMap.set(r.tmdbId, {
-        tmdbId:        r.tmdbId,
-        title:         r.title,
-        posterPath:    r.posterPath ?? null,
-        friendRatings: [{ username, score: r.score }],
-      })
-    }
-  }
-
-  if (candidateMap.size === 0) return []
-
-  // Score each candidate
-  const scored: (Candidate & { matchScore: number })[] = []
-
-  for (const candidate of candidateMap.values()) {
-    const movieDNA = computeMovieVibe({
-      id: candidate.tmdbId, genres: [], runtime: null,
-      vote_average: 7, vote_count: 200, popularity: 50,
-      release_date: '', original_language: 'en',
-    })
-
-    const dnaMatch      = dnaSimilarity(userDNA, movieDNA)
-    // Bonus for multiple friends loving it (up to +20)
-    const friendBonus   = Math.min(20, (candidate.friendRatings.length - 1) * 8)
-    // Bonus for high average score
-    const avgScore      = candidate.friendRatings.reduce((s, r) => s + r.score, 0) / candidate.friendRatings.length
-    const scoreBonus    = Math.round((avgScore - FRIEND_RATING_THRESHOLD) / 20 * 10)
-    const matchScore    = Math.min(100, dnaMatch + friendBonus + scoreBonus)
-
-    scored.push({ ...candidate, matchScore })
-  }
-
-  scored.sort((a, b) => {
-    // Primary: number of friends, Secondary: match score
-    if (b.friendRatings.length !== a.friendRatings.length) return b.friendRatings.length - a.friendRatings.length
-    return b.matchScore - a.matchScore
+  const ratings = await prisma.movieRating.findMany({
+    where: {
+      userId: { in: friendIds },
+      score: { gte: FRIEND_RATING_THRESHOLD },
+      tmdbId: { notIn: [...context.excludedIds] },
+      // No settings row means the default, which is public.
+      NOT: { user: { privacy: { ratings: 'private' } } },
+    },
+    select: {
+      tmdbId: true, title: true, posterPath: true, releaseDate: true, genreIds: true, score: true,
+      runtime: true, voteAverage: true, voteCount: true, popularity: true, originalLanguage: true,
+      keywords: true, user: { select: { username: true } },
+    },
+    orderBy: { score: 'desc' },
+    take: 400,
   })
 
-  return scored.slice(0, limit).map(c => ({
-    tmdbId:        c.tmdbId,
-    title:         c.title,
-    posterPath:    c.posterPath,
-    matchScore:    c.matchScore,
-    friendRatings: c.friendRatings.sort((a, b) => b.score - a.score).slice(0, 3),
-    explanation:   buildExplanation(c.friendRatings, c.matchScore),
+  const candidates = new Map<number, { movie: MovieFacts; friendRatings: FriendRec['friendRatings'] }>()
+  for (const row of ratings) {
+    const loved = { username: row.user.username, score: row.score }
+    const existing = candidates.get(row.tmdbId)
+    if (existing) {
+      existing.friendRatings.push(loved)
+      continue
+    }
+    candidates.set(row.tmdbId, {
+      friendRatings: [loved],
+      movie: {
+        id: row.tmdbId, title: row.title, posterPath: row.posterPath, releaseDate: row.releaseDate,
+        genreIds: row.genreIds, voteAverage: row.voteAverage ?? 0, voteCount: row.voteCount ?? 0,
+        popularity: row.popularity ?? 0, language: row.originalLanguage, runtime: row.runtime, keywords: row.keywords,
+      },
+    })
+  }
+  if (candidates.size === 0) return []
+
+  const { evidence } = await expandEvidence(context, ANCHORS)
+  const model = buildTasteModel(evidence)
+  const rank = <T extends { movie: MovieFacts; friendRatings: FriendRec['friendRatings'] }>(items: T[]) => items
+    .map(item => ({ ...item, matchScore: scoreForContext(context, model, item.movie).score.match }))
+    .sort((a, b) =>
+      (b.matchScore + b.friendRatings.length * POINTS_PER_EXTRA_FRIEND) -
+      (a.matchScore + a.friendRatings.length * POINTS_PER_EXTRA_FRIEND) || a.movie.id - b.movie.id)
+
+  const shortlist = rank([...candidates.values()].filter(item => isAllowed(context, item.movie))).slice(0, DETAIL_LIMIT)
+  const details = await mapLimited(shortlist, 6, item => getMovieTasteFacts(item.movie.id))
+  return rank(shortlist.map((item, index) => {
+    const detail = details[index]
+    return detail.status === 'fulfilled' ? { ...item, movie: detail.value.facts } : item
+  })).slice(0, limit).map(({ movie, friendRatings, matchScore }) => ({
+    tmdbId: movie.id,
+    title: movie.title,
+    posterPath: movie.posterPath,
+    matchScore,
+    friendRatings: friendRatings.slice(0, 3),
+    explanation: explain(friendRatings, matchScore),
   }))
 }
 
-function buildExplanation(
-  ratings: { username: string; score: number }[],
-  matchScore: number,
-): string {
-  const top = ratings.sort((a, b) => b.score - a.score)
-  if (ratings.length === 1) {
-    return `${top[0].username} rated this ${top[0].score} · ${matchScore}% DNA match`
-  }
-  const names = top.slice(0, 2).map(r => r.username).join(' & ')
-  return `Loved by ${names}${ratings.length > 2 ? ` +${ratings.length - 2} more` : ''} · ${matchScore}% DNA match`
+function explain(ratings: FriendRec['friendRatings'], matchScore: number): string {
+  if (ratings.length === 1) return `${ratings[0].username} rated this ${ratings[0].score} · ${matchScore}% match for you`
+  const names = ratings.slice(0, 2).map(rating => rating.username).join(' & ')
+  return `Loved by ${names}${ratings.length > 2 ? ` +${ratings.length - 2} more` : ''} · ${matchScore}% match for you`
 }

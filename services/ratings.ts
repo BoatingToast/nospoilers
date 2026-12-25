@@ -581,43 +581,6 @@ async function performTasteProfileRecalc(userId: string): Promise<void> {
   await assignPersonality(userId).catch(() => {})
 }
 
-// ─── Recommendation boost helpers ─────────────────────────────────────────────
-
-/**
- * Returns a rating signal object useful for recommendation scoring.
- * Maps genre_id → average rating score across user's rated films in that genre.
- * Also returns the set of already-rated tmdbIds to exclude or weight.
- */
-export async function getRatingSignalsForUser(userId: string): Promise<{
-  ratedIds:     Map<number, number>  // tmdbId → score
-  genreAffinity: Map<number, { average: number; count: number }>
-}> {
-  const ratings = await prisma.movieRating.findMany({
-    where:   { userId },
-    select:  { tmdbId: true, score: true, genreIds: true },
-  })
-
-  const ratedIds = new Map<number, number>()
-  const genreTotals = new Map<number, { total: number; count: number }>()
-
-  for (const r of ratings) {
-    ratedIds.set(r.tmdbId, r.score)
-    for (const genreId of r.genreIds) {
-      const current = genreTotals.get(genreId) ?? { total: 0, count: 0 }
-      genreTotals.set(genreId, { total: current.total + r.score, count: current.count + 1 })
-    }
-  }
-
-  const genreAffinity = new Map(
-    [...genreTotals].map(([genreId, evidence]) => [
-      genreId,
-      { average: evidence.total / evidence.count, count: evidence.count },
-    ]),
-  )
-
-  return { ratedIds, genreAffinity }
-}
-
 // ─── Compatibility helper ─────────────────────────────────────────────────────
 
 /**

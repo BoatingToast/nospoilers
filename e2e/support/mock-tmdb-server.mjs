@@ -47,6 +47,14 @@ const recommendedMovie = {
   release_date: '2021-03-01',
 }
 
+// What TMDb nests inside a movie when asked through append_to_response.
+const appendable = {
+  keywords: { keywords: [{ id: 1, name: 'virtual reality' }] },
+  credits: { cast: [], crew: [{ id: 1, name: 'Lana Wachowski', job: 'Director', department: 'Directing' }] },
+  recommendations: { page: 1, results: [recommendedMovie], total_pages: 1, total_results: 1 },
+  similar: { page: 1, results: [movies[1]], total_pages: 1, total_results: 1 },
+}
+
 const people = [
   {
     id: 6384,
@@ -101,7 +109,8 @@ const server = createServer((request, response) => {
       revenue: 463_000_000,
       status: 'Released',
       imdb_id: 'tt0133093',
-      ...(url.searchParams.get('append_to_response') === 'keywords' ? { keywords: { keywords: [{ id: 1, name: 'virtual reality' }] } } : {}),
+      ...Object.fromEntries((url.searchParams.get('append_to_response') ?? '').split(',').flatMap(part =>
+        part in appendable ? [[part, appendable[part]]] : [])),
     })
   }
   if (path === '/3/movie/603/credits') {

@@ -63,3 +63,13 @@ test('uses the first forwarded address as the request client key', () => {
   })
   assert.equal(requestClientKey(request), '203.0.113.4')
 })
+
+test('a Pass counts against a film, so shared Maybes beat a split vote', () => {
+  assert.deepEqual(decideMovieNightOutcome([
+    candidate('loved-and-rejected', ['watch', 'watch', 'pass'], 95, 0),
+    candidate('fine-for-all', ['maybe', 'maybe', 'maybe'], 60, 1),
+  ], 3), {
+    status: 'matched',
+    matchedCandidateId: 'fine-for-all',
+  })
+})
