@@ -20,7 +20,10 @@ export async function PUT(request: Request) {
   else {
     // Opt out first, so an event arriving in between is refused, then clear.
     await prisma.usageOptOut.upsert({ where: { userId }, create: { userId }, update: {} })
-    await prisma.usageEvent.deleteMany({ where: { userId } })
+    await prisma.$transaction([
+      prisma.usageEvent.deleteMany({ where: { userId } }),
+      prisma.recommendationExposure.deleteMany({ where: { userId } }),
+    ])
   }
   return Response.json({ enabled: body.enabled })
 }

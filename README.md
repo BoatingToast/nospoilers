@@ -107,6 +107,14 @@ checkpoint; the server validates those IDs and renders the stored evidence text.
 See [`docs/where-was-i.md`](docs/where-was-i.md) for the threat model, ingestion
 format, rollback behavior, and demo script.
 
+### Film graph and recommendations
+
+Recommendations use a film graph built from open data. The built file ships in
+`data/film-graph`, so nothing is needed to run the app. See
+[`docs/film-graph.md`](docs/film-graph.md) to rebuild it and
+[`docs/recommendation-engine.md`](docs/recommendation-engine.md) for how ranking
+and learning work.
+
 ### Chrome extension
 
 The standalone NoSpoilers Shield extension lives in [`extension/`](extension/README.md).
@@ -172,6 +180,7 @@ nospoilers/
 | `npm run ingest:where-was-i` | Validate and ingest the original Where Was I? demo corpus |
 | `npm run eval:where-was-i` | Run the deterministic adversarial leakage/usefulness evaluation |
 | `npm run test:where-was-i` | Run Where Was I? boundary and cache-isolation unit tests |
+| `npm run eval:recommender` | Replay viewing histories through the ranking engine; see `docs/recommendation-engine.md` |
 | `npm run test:e2e` | Run hermetic Playwright journeys in desktop and mobile Chromium |
 | `npm run test:e2e:ui` | Open Playwright's interactive test runner |
 | `npm run test:extension` | Run the extension classifier and manifest tests |

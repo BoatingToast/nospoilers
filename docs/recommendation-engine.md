@@ -10,10 +10,11 @@ member's history, collects candidates from TMDb and calls it.
 | Signal | Question it answers | Weight |
 |---|---|---|
 | Connections | Do films they loved lead here on TMDb, in either direction? | 1 |
-| Genres | How do they rate its genres compared with their own average? | 0.5 |
-| Familiarity | Is it so famous they have surely heard of it? (penalty) | 0.25 |
+| Readers | What does our own [film graph](film-graph.md) add to that? | 1 |
+| Genres | How do they rate its genres compared with their own average? | 1 |
 | Quality | Is it well regarded, trusting small vote counts less? | 0.2 |
 | Content | Does it share directors, cast, or themes with loved films? | 0.15 |
+| Familiarity | Is it widely known? (small bonus) | 0.07 |
 
 Lookalikes of disliked films lose points. Ratings are read on each member's own
 scale. Stated preferences and tonight's mood shift the result, and hard
@@ -43,7 +44,53 @@ Privacy: a private rating or watchlist is never sent to a friend's planner. A
 film seen privately looks like any other boundary. Notes in live rooms name
 nobody, because people there may not know each other.
 
-## How it was measured
+## How it learns
+
+1. Every film sent to a member is recorded with its place and the signals that
+   ranked it (`RecommendationExposure`). The browser confirms which were on
+   screen for a second. The rest are deleted.
+2. Each night, films seen at least three days ago are joined to what the member
+   did next. A save, like, or high rating counts fully, opening the film counts a
+   little, and ignoring it is faint evidence against it.
+3. A Bayesian model estimates a correction to each signal, starting from no
+   change. It accounts for position, so first place earns no credit by itself.
+4. It is used only if it predicts the newest outcomes better than the shipped
+   weights do. A later run that fails switches it off.
+5. One member in ten always keeps the shipped ranking. `/admin/learning` compares
+   the two groups.
+
+Training needs 400 outcomes from 25 members, 60 of them positive. Until then the
+shipped ranking is used unchanged. Members who turn usage analytics off, or whose
+browser sends a privacy signal, are never recorded.
+
+## The December 27 rebuild, measured
+
+The production scoring code replayed the histories of 3,000 people who played no
+part in tuning. Accuracy is NDCG@10. Discovery is the same, but finding a
+little-known favourite earns more than finding a famous one. Ranges are 95%.
+
+| Ratings known | Accuracy | Change | Discovery | Change |
+|---|---|---|---|---|
+| 5 | 0.322 to 0.356 | +10.6% (±1.0) | 0.071 to 0.077 | +7.6% (±1.4) |
+| 20 | 0.331 to 0.362 | +9.6% (±1.1) | 0.079 to 0.084 | +5.8% (±1.7) |
+| 50 | 0.327 to 0.351 | +7.5% (±1.2) | 0.074 to 0.077 | +3.6% (±1.9) |
+
+- Most of the accuracy gain comes from the new weights, above all no longer
+  penalising well-known films. The film graph itself adds 1.3% to 4.5% discovery
+  and does not clearly change accuracy.
+- Among picks people had rated, the share they liked fell slightly, by about half
+  a point. Fewer distinct films are recommended across everyone (2,809 to 1,810
+  with 20 ratings).
+- MovieLens members rate famous films more often, so this test favours them. The
+  familiarity bonus was set below its best-scoring value for that reason.
+- TMDb's "similar" lists, stated preferences, moods, and shelf variety were not
+  part of this test. Movie Night uses the same engine but was not measured again.
+- This is a replay, not proof that members are happier. Only the live comparison
+  in `/admin/learning` can show that.
+
+To repeat it, see `ml/film_graph/benchmark.py` and `scripts/eval-recommender.ts`.
+
+## How the first version was measured (December 26)
 
 1,229 test accounts were built from real, anonymous MovieLens rating histories:
 520 with five favorites only, 415 with 15 more ratings, 294 with 50 more. Part

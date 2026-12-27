@@ -6,6 +6,8 @@ const ADMIN_HOST = process.env.ADMIN_HOST || 'admin.nospoilers.xyz'
 const onAdminHost = [{ type: 'host' as const, value: ADMIN_HOST.replaceAll('.', '\\.') }]
 
 const nextConfig: NextConfig = {
+  // The film graph is read from disk, which build tracing cannot see.
+  outputFileTracingIncludes: { '/**': ['./data/film-graph/*'] },
   async redirects() {
     return [
       { source: '/', has: onAdminHost, destination: '/admin', permanent: false },

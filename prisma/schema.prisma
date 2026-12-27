@@ -118,6 +118,7 @@ model User {
 
   // First-party usage analytics (see docs/platform-admin.md)
   usageEvents             UsageEvent[]
+  recommendationExposures RecommendationExposure[]
   usageOptOut             UsageOptOut?
 
   @@index([email])
@@ -1361,4 +1362,51 @@ model CollectionRun {
   message    String?   @db.VarChar(300)
 
   @@index([startedAt(sort: Desc)])
+}
+
+// ─── Recommendation learning ─────────────────────────────────────────────────
+
+// One film shown to one member in one place on one day, with the exact signals
+// that ranked it. Without this record, films people passed over are invisible
+// and no ranking change can be measured. Never written for members who turned
+// usage analytics off, and deleted after the retention window.
+model RecommendationExposure {
+  id            String    @id @default(cuid())
+  userId        String
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tmdbId        Int
+  surface       String    @db.VarChar(24)
+  day           DateTime  @db.Date
+  position      Int
+  // The shipped formula's value and signals, before any learned correction.
+  value         Float
+  features      Float[]
+  rankerVersion String    @db.VarChar(40)
+  graphVersion  String    @db.VarChar(40)
+  isControl     Boolean
+  // Set when the card was really on screen. Films never seen teach nothing.
+  seenAt        DateTime?
+  openedAt      DateTime?
+  createdAt     DateTime  @default(now())
+
+  @@unique([userId, tmdbId, surface, day])
+  @@index([seenAt])
+  @@index([createdAt])
+}
+
+// Every nightly training run, including the rejected ones.
+model RankerVersion {
+  id           String   @id @default(cuid())
+  mean         Float[]
+  covariance   Json
+  accepted     Boolean
+  reason       String   @db.VarChar(200)
+  observations Int
+  people       Int
+  positives    Int
+  shippedLoss  Float?
+  learnedLoss  Float?
+  createdAt    DateTime @default(now())
+
+  @@index([createdAt(sort: Desc)])
 }

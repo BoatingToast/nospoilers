@@ -18,7 +18,9 @@ export async function GET(req: Request) {
 
   try {
     const mood = parseRecommendationMood(new URL(req.url).searchParams)
-    const groups = await getCuratedRecs(session.user.id, mood)
+    // Browser privacy signals switch recording off, as they do for analytics.
+    const record = req.headers.get('sec-gpc') !== '1' && req.headers.get('dnt') !== '1'
+    const groups = await getCuratedRecs(session.user.id, mood, { record })
     return NextResponse.json(groups, { headers: { 'Cache-Control': 'private, no-store' } })
   } catch (err) {
     console.error('curated-recs error:', err)

@@ -18,6 +18,7 @@ const SECTIONS: Array<{ title: string; body: React.ReactNode }> = [
       <ul className="mt-3 list-disc space-y-2 pl-6">
         <li>Pages opened, time spent on them, and how far you scrolled</li>
         <li>Films, trailers, and streaming services you open</li>
+        <li>Which recommendations appeared on your screen and why we picked them, so we can improve the picks</li>
         <li>Searches, except ones that look like an email address, link, or phone number</li>
         <li>The website that referred you, and campaign tags in the link</li>
         <li>Your country, device type, and browser name</li>
@@ -32,7 +33,7 @@ const SECTIONS: Array<{ title: string; body: React.ReactNode }> = [
       Turn usage analytics off in <Link href="/settings/privacy" className="font-semibold text-ns-secondary-readable underline underline-offset-4">Privacy settings</Link>, which also deletes the usage history linked to your account. Without an account, turn on Global Privacy Control or Do Not Track in your browser and we record nothing.
     </>
   ) },
-  { title: 'Services we rely on', body: 'NoSpoilers uses hosting, database, and file storage providers to operate. Film information comes from TMDB, and trailers play from YouTube. Some features send your request to an AI provider to write a reply.' },
+  { title: 'Services we rely on', body: 'NoSpoilers uses hosting, database, and file storage providers to operate. Film information comes from TMDB, with links between films from Wikidata and Wikipedia\'s public reading statistics. Trailers play from YouTube. Some features send your request to an AI provider to write a reply.' },
   { title: 'Contact', body: (
     <>
       To ask a question, or to request a copy or deletion of your data, email{' '}
@@ -48,7 +49,7 @@ export default function PrivacyPage() {
         <Logo />
         <h1 className="mt-10 font-display text-4xl sm:text-5xl">Privacy.</h1>
         <p className="mt-4 text-base text-ns-muted">
-          Last updated December 26, 2026. The Chrome extension has <Link href="/privacy/extension" className="font-semibold text-ns-secondary-readable underline underline-offset-4">its own policy</Link>.
+          Last updated December 27, 2026. The Chrome extension has <Link href="/privacy/extension" className="font-semibold text-ns-secondary-readable underline underline-offset-4">its own policy</Link>.
         </p>
         <div className="mt-12 space-y-10">
           {SECTIONS.map(section => (

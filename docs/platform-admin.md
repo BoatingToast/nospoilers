@@ -14,6 +14,7 @@ from the database and also requires the exact allowlisted email.
 | `/admin/taste` | Genres, scores, decades, Movie DNA, response to recommendations |
 | `/admin/market` | Worldwide film and series trends, risers, streaming, box office |
 | `/admin/research` | The existing Audience Engine workspace |
+| `/admin/learning` | Whether the learned ranking beats the shipped one |
 | `/admin/data` | Collection health, stored record counts, CSV exports |
 
 ## Deploying

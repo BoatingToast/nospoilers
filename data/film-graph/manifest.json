@@ -1,0 +1,167 @@
+{
+  "format": 1,
+  "version": "2026-11-40a50bc9",
+  "films": 40000,
+  "neighbours": 24,
+  "scale": 1.05,
+  "sha256": "40a50bc91032f31276ea832adede350013373bf687c835894c06c0a146bf9561",
+  "sources": {
+    "wikidata": "CC0-1.0",
+    "wikipedia-clickstream": "CC0-1.0"
+  },
+  "quality": {
+    "films": 40000,
+    "facts": 962077,
+    "behaviour_edges": 2072888,
+    "clicks": 976791011,
+    "coverage": {
+      "type": {
+        "films": 1.0,
+        "views": 1.0
+      },
+      "director": {
+        "films": 0.9582,
+        "views": 0.9807
+      },
+      "writer": {
+        "films": 0.6752,
+        "views": 0.8186
+      },
+      "cast": {
+        "films": 0.8748,
+        "views": 0.9108
+      },
+      "genre": {
+        "films": 0.9068,
+        "views": 0.956
+      },
+      "based_on": {
+        "films": 0.1694,
+        "views": 0.3117
+      },
+      "inspired_by": {
+        "films": 0.0071,
+        "views": 0.0214
+      },
+      "series": {
+        "films": 0.0666,
+        "views": 0.1749
+      },
+      "franchise": {
+        "films": 0.0368,
+        "views": 0.126
+      },
+      "universe": {
+        "films": 0.0252,
+        "views": 0.0839
+      },
+      "follows": {
+        "films": 0.0629,
+        "views": 0.1082
+      },
+      "followed_by": {
+        "films": 0.0727,
+        "views": 0.1513
+      },
+      "subject": {
+        "films": 0.1963,
+        "views": 0.3171
+      },
+      "setting": {
+        "films": 0.4255,
+        "views": 0.5539
+      },
+      "period": {
+        "films": 0.0771,
+        "views": 0.1691
+      },
+      "composer": {
+        "films": 0.7229,
+        "views": 0.7928
+      },
+      "cinematographer": {
+        "films": 0.523,
+        "views": 0.6994
+      },
+      "editor": {
+        "films": 0.4008,
+        "views": 0.5941
+      },
+      "studio": {
+        "films": 0.4218,
+        "views": 0.6737
+      },
+      "country": {
+        "films": 0.9988,
+        "views": 0.9995
+      },
+      "language": {
+        "films": 0.9736,
+        "views": 0.9844
+      },
+      "award": {
+        "films": 0.0954,
+        "views": 0.1946
+      },
+      "nomination": {
+        "films": 0.1186,
+        "views": 0.2378
+      },
+      "released": {
+        "films": 1.0,
+        "views": 1.0
+      },
+      "minutes": {
+        "films": 0.7309,
+        "views": 0.8648
+      },
+      "imdb": {
+        "films": 0.9996,
+        "views": 0.9999
+      },
+      "behaviour": {
+        "films": 1.0,
+        "views": 1.0
+      }
+    },
+    "years": {
+      "first": 1888,
+      "last": 2027
+    },
+    "raw_rows": 164310,
+    "invalid_ids": 1,
+    "ambiguous_items": 49,
+    "duplicate_claims": 19,
+    "dropped_values": {
+      "based_on": 1,
+      "cast": 71,
+      "cinematographer": 24,
+      "composer": 4,
+      "director": 6,
+      "editor": 9,
+      "followed_by": 1,
+      "genre": 1,
+      "imdb": 1,
+      "minutes": 50,
+      "period": 20,
+      "released": 10,
+      "series": 3,
+      "setting": 12,
+      "studio": 29,
+      "subject": 1,
+      "universe": 24,
+      "writer": 23
+    },
+    "not_a_film": 1592,
+    "undated": 3389,
+    "clickstream_months": 3,
+    "clickstream_rows": 95201606,
+    "clickstream_malformed": 0,
+    "months": [
+      "2026-09",
+      "2026-10",
+      "2026-11"
+    ],
+    "linked_films": 1.0
+  }
+}

@@ -5,7 +5,7 @@ import { usePathname, useSearchParams } from 'next/navigation'
 import { Suspense } from 'react'
 import { cn } from '@/lib/utils'
 import {
-  DashboardIcon, FilmIcon, FriendsIcon, MovieDnaIcon, PulseIcon, ReviewsIcon, SearchIcon, TimelineIcon, TrendingIcon,
+  DashboardIcon, FilmIcon, FriendsIcon, MovieDnaIcon, PulseIcon, RecsIcon, ReviewsIcon, SearchIcon, TimelineIcon, TrendingIcon,
 } from '@/components/icons'
 
 const GROUPS = [
@@ -22,6 +22,7 @@ const GROUPS = [
   ] },
   { label: 'Data', items: [
     { href: '/admin/research', label: 'Audience research', Icon: ReviewsIcon },
+    { href: '/admin/learning', label: 'Learning', Icon: RecsIcon },
     { href: '/admin/data', label: 'Collection', Icon: TimelineIcon },
   ] },
 ]

@@ -8,6 +8,7 @@ import AddToWatchlistButton from '@/components/watchlist/AddToWatchlistButton'
 import AddToCollectionButton from '@/components/collections/AddToCollectionButton'
 import PosterImage from '@/components/discover/PosterImage'
 import GrowBar from '@/components/movie/GrowBar'
+import ExposureArea from './ExposureArea'
 import type { EnrichedRec } from '@/services/curated-recs'
 
 const WhyModal = dynamic(() => import('./WhyModal'), { ssr: false })
@@ -24,7 +25,7 @@ export default function CuratedRecCard({ rec }: Props) {
 
   return (
     <>
-      <div className="group flex w-44 flex-shrink-0 snap-start flex-col">
+      <ExposureArea id={rec.exposureId} className="group flex w-44 flex-shrink-0 snap-start flex-col">
         {/* Only the poster reveals: the actions below can open fixed dialogs. */}
         <div className="ns-reveal">
           <Link
@@ -98,7 +99,7 @@ export default function CuratedRecCard({ rec }: Props) {
             Why?
           </button>
         </div>
-      </div>
+      </ExposureArea>
 
       {showWhy && (
         <WhyModal rec={rec} onClose={() => setShowWhy(false)} />

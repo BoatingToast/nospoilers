@@ -2,16 +2,22 @@
  * The taste engine: one dependency-free scorer behind every recommendation
  * surface (shelves, saved recommendations, personas, Movie Night).
  *
- * It asks four separate questions about a film and keeps the answers apart so
- * that explanations can only cite signals that really moved the score:
+ * It asks separate questions about a film and keeps the answers apart, so that
+ * explanations can only cite signals that really moved the score and the live
+ * learner can correct each one on its own:
  *
  *   connections  Do films this person loved lead to it, and do films they
  *                disliked lead to it? (TMDb's recommendation graph, both ways)
+ *   readers      What does our own film graph add to that? (lib/recommender/
+ *                film-graph.ts, built from public reading behaviour)
  *   content      Does it share directors, cast, themes and genres with films
  *                they loved or disliked?
  *   genres       How do they rate its genres compared with their own average?
  *   quality      How well is it regarded, trusting small vote counts less?
+ *   familiarity  How widely known is it? A mild tie-breaker, not a goal.
  */
+
+import type { FilmLink } from './film-graph'
 
 export type EvidenceKind = 'favorite' | 'rating' | 'liked-pick' | 'watchlist' | 'disliked-pick'
 
@@ -34,6 +40,8 @@ export interface MovieFacts {
   recommendedIds?: number[]
   /** Ordered TMDb "similar" films, a looser signal than recommendations. */
   similarIds?: number[]
+  /** Films this one leads to in our own graph. Available without a request. */
+  graphLinks?: FilmLink[]
 }
 
 export interface TasteEvidence {
@@ -53,13 +61,17 @@ export interface Connection {
   strength: number
   sharedDirectors: string[]
   sharedCast: string[]
+  /** Readers really do move directly between the two films. */
+  readTogether: boolean
 }
 
 export interface ScoreParts {
   connections: number
+  readers: number
   content: number
   genres: number
   quality: number
+  familiarity: number
 }
 
 export interface TasteScore {
@@ -86,15 +98,21 @@ export interface TasteModel {
   genreAffinity: Map<number, { signal: number; count: number }>
   /** Film id -> which evidence films lead to it, and how strongly. */
   incoming: Map<number, Map<number, number>>
+  /** The same, through our own film graph. */
+  graphIncoming: Map<number, Map<number, number>>
   keywordWeight: (keyword: string) => number
 }
 
 /**
  * Weights were chosen by ablation on replayed viewing histories, see
- * docs/recommendation-engine.md. Fame counts slightly against a film: without
- * that, every member is steered to the same few titles they already know.
+ * docs/recommendation-engine.md. Being widely known counts slightly in a film's
+ * favour: an earlier version penalised it and was measurably less accurate.
  */
-const WEIGHTS = { connections: 1, dislikedConnections: 0.15, content: 0.15, dislikedContent: 0.1, genres: 0.5, quality: 0.2, familiarity: 0.25 }
+export const WEIGHTS = {
+  connections: 1, disliked: 0.2, content: 0.15, dislikedContent: 0.1, genres: 1, quality: 0.2, familiarity: 0.07,
+}
+/** Mirrors LINK_CLICKS in film-graph.ts; this module has no runtime imports. */
+const LINK_CLICKS = 1
 const CATALOG_MEAN = 6.4
 const TRUST_VOTES = 250
 const TYPICAL_LOG_VOTES = 3.5
@@ -138,6 +156,7 @@ function fingerprint(movie: MovieFacts, keywordWeight: (keyword: string) => numb
  */
 export function buildTasteModel(evidence: TasteEvidence[], context: MovieFacts[] = []): TasteModel {
   const incoming: TasteModel['incoming'] = new Map()
+  const graphIncoming: TasteModel['incoming'] = new Map()
   const genreTotals = new Map<number, { total: number; count: number }>()
 
   const documents = new Map<string, number>()
@@ -149,13 +168,14 @@ export function buildTasteModel(evidence: TasteEvidence[], context: MovieFacts[]
     Math.max(0.1, Math.log((detailed.length + 2) / ((documents.get(keyword) ?? 0) + 0.5)))
 
   evidence.forEach((item, index) => {
-    const link = (ids: number[] | undefined, scale: number) => ids?.forEach((id, rank) => {
-      const links = incoming.get(id) ?? new Map<number, number>()
-      links.set(index, (links.get(index) ?? 0) + rankWeight(rank) * scale)
-      incoming.set(id, links)
-    })
-    link(item.movie.recommendedIds, 1)
-    link(item.movie.similarIds, 0.3)
+    const link = (target: TasteModel['incoming'], id: number, strength: number) => {
+      const links = target.get(id) ?? new Map<number, number>()
+      links.set(index, (links.get(index) ?? 0) + strength)
+      target.set(id, links)
+    }
+    item.movie.recommendedIds?.forEach((id, rank) => link(incoming, id, rankWeight(rank)))
+    item.movie.similarIds?.forEach((id, rank) => link(incoming, id, rankWeight(rank) * 0.3))
+    item.movie.graphLinks?.forEach(({ id, strength }) => link(graphIncoming, id, strength))
 
     for (const genreId of new Set(item.movie.genreIds)) {
       const current = genreTotals.get(genreId) ?? { total: 0, count: 0 }
@@ -178,6 +198,7 @@ export function buildTasteModel(evidence: TasteEvidence[], context: MovieFacts[]
     fingerprints: evidence.map(item => fingerprint(item.movie, keywordWeight)),
     genreAffinity,
     incoming,
+    graphIncoming,
     keywordWeight,
   }
 }
@@ -228,8 +249,9 @@ export function adjustScore(score: TasteScore, adjustment: number): TasteScore {
 export function scoreMovie(model: TasteModel, movie: MovieFacts): TasteScore {
   const candidate = fingerprint(movie, model.keywordWeight)
   const incoming = model.incoming.get(movie.id)
-  let lovedLinks = 0
-  let dislikedLinks = 0
+  const graphIncoming = model.graphIncoming.get(movie.id)
+  const loved = { links: 0, graph: 0 }
+  const disliked = { links: 0, graph: 0 }
   const lovedContent: number[] = []
   const dislikedContent: number[] = []
   const because: Connection[] = []
@@ -238,18 +260,21 @@ export function scoreMovie(model: TasteModel, movie: MovieFacts): TasteScore {
     if (item.weight === 0 || item.movie.id === movie.id) return
     const back = movie.recommendedIds?.indexOf(item.movie.id) ?? -1
     const edge = (incoming?.get(index) ?? 0) + (back >= 0 ? rankWeight(back) * 0.8 : 0)
+    const graph = graphIncoming?.get(index) ?? 0
     const content = compare(model.fingerprints[index], candidate)
     const strength = Math.abs(item.weight)
 
     if (item.weight < 0) {
-      dislikedLinks += edge * strength
+      disliked.links += edge * strength
+      disliked.graph += graph * strength
       dislikedContent.push(content.value * strength)
       return
     }
-    lovedLinks += edge * strength
+    loved.links += edge * strength
+    loved.graph += graph * strength
     lovedContent.push(content.value * strength)
-    const support = (edge + content.value) * strength
-    if (support >= MIN_CONNECTION && (edge > 0 || content.sharedDirectors.length > 0 || content.sharedKeywordCount > 1)) {
+    const support = (edge + graph + content.value) * strength
+    if (support >= MIN_CONNECTION && (edge > 0 || graph > 0 || content.sharedDirectors.length > 0 || content.sharedKeywordCount > 1)) {
       because.push({
         id: item.movie.id,
         title: item.movie.title,
@@ -258,22 +283,26 @@ export function scoreMovie(model: TasteModel, movie: MovieFacts): TasteScore {
         strength: support,
         sharedDirectors: content.sharedDirectors,
         sharedCast: content.sharedCast,
+        readTogether: item.movie.graphLinks?.some(link => link.id === movie.id && (link.support & LINK_CLICKS) > 0) ?? false,
       })
     }
   })
 
   const genreSignals = [...candidate.genres].map(id => model.genreAffinity.get(id)?.signal ?? -0.05)
+  // Links saturate: a tenth reason to like a film adds less than the first.
+  // `readers` is what the film graph adds on top of the connections.
+  const extra = ({ links, graph }: typeof loved) => Math.log1p(links + graph) - Math.log1p(links)
   const parts: ScoreParts = {
-    connections: Math.log1p(lovedLinks) * WEIGHTS.connections
-      - Math.log1p(dislikedLinks) * WEIGHTS.dislikedConnections,
+    connections: (Math.log1p(loved.links) - Math.log1p(disliked.links) * WEIGHTS.disliked) * WEIGHTS.connections,
+    readers: (extra(loved) - extra(disliked) * WEIGHTS.disliked) * WEIGHTS.connections,
     content: strongest(lovedContent) * WEIGHTS.content - strongest(dislikedContent) * WEIGHTS.dislikedContent,
     genres: genreSignals.length
       ? genreSignals.reduce((sum, value) => sum + value, 0) / genreSignals.length * WEIGHTS.genres
       : 0,
-    quality: (trustedRating(movie.voteAverage, movie.voteCount) - CATALOG_MEAN) * WEIGHTS.quality
-      - (Math.log10(movie.voteCount + 1) - TYPICAL_LOG_VOTES) * WEIGHTS.familiarity,
+    quality: (trustedRating(movie.voteAverage, movie.voteCount) - CATALOG_MEAN) * WEIGHTS.quality,
+    familiarity: (Math.log10(movie.voteCount + 1) - TYPICAL_LOG_VOTES) * WEIGHTS.familiarity,
   }
-  const value = parts.connections + parts.content + parts.genres + parts.quality
+  const value = Object.values(parts).reduce((sum, part) => sum + part, 0)
 
   return { value, match: matchPercent(value), parts, because: because.sort((a, b) => b.strength - a.strength) }
 }

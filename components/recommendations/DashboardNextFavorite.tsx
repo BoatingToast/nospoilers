@@ -7,6 +7,7 @@ import PosterImage from '@/components/discover/PosterImage'
 import GrowBar from '@/components/movie/GrowBar'
 import Button from '@/components/ui/Button'
 import { Skeleton } from '@/components/ui/Skeleton'
+import ExposureArea from './ExposureArea'
 import RecBreakdownModal from './RecBreakdownModal'
 import { useDashboardRecommendations } from './DashboardRecommendationsProvider'
 import {
@@ -84,7 +85,7 @@ export default function DashboardNextFavorite() {
   ]
 
   return (
-    <div>
+    <ExposureArea id={rec.exposureId}>
       <section aria-labelledby="dashboard-next-favorite" className="rounded-2xl bg-ns-surface p-4 sm:p-5">
         <div className="flex gap-4">
           <Link
@@ -165,6 +166,6 @@ export default function DashboardNextFavorite() {
       {showWhy && rec && (
         <RecBreakdownModal rec={rec} onClose={() => setShowWhy(false)} />
       )}
-    </div>
+    </ExposureArea>
   )
 }
