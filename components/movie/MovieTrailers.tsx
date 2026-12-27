@@ -4,6 +4,7 @@ import Image from 'next/image'
 import { useState } from 'react'
 import PosterRail from '@/components/discover/PosterRail'
 import Modal from '@/components/ui/Modal'
+import { trackUsage } from '@/lib/usage-client'
 import type { TMDbVideo } from '@/types'
 
 interface Props {
@@ -45,7 +46,10 @@ export default function MovieTrailers({ movieTitle, trailers }: Props) {
           <button
             key={trailer.id || trailer.key}
             type="button"
-            onClick={() => setSelected(trailer)}
+            onClick={() => {
+              trackUsage('trailer_play', { properties: { kind: trailer.type } })
+              setSelected(trailer)
+            }}
             aria-label={`Play ${trailer.name}`}
             className="group w-64 flex-shrink-0 snap-start rounded-xl text-left sm:w-72"
           >

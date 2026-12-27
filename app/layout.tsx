@@ -3,6 +3,7 @@ import { Bricolage_Grotesque, Plus_Jakarta_Sans } from 'next/font/google'
 import SessionProvider from '@/components/providers/SessionProvider'
 import AchievementNotificationProvider from '@/components/achievements/AchievementNotificationProvider'
 import ProLaunchBanner from '@/components/pro/ProLaunchBanner'
+import UsageTracker from '@/components/analytics/UsageTracker'
 import MotionRuntime from '@/components/ui/MotionRuntime'
 import { PUBLIC_ROBOTS, SITE_DESCRIPTION, SITE_IMAGE, SITE_NAME, SITE_TITLE, SITE_URL } from '@/lib/seo'
 import './globals.css'
@@ -67,6 +68,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <div className="pt-8">{children}</div>
           <AchievementNotificationProvider />
         </SessionProvider>
+        <UsageTracker />
         <MotionRuntime />
       </body>
     </html>

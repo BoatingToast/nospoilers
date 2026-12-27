@@ -8,6 +8,7 @@ import Button from '@/components/ui/Button'
 import Card from '@/components/ui/Card'
 import EmptyState from '@/components/ui/EmptyState'
 import { Skeleton } from '@/components/ui/Skeleton'
+import { trackUsage } from '@/lib/usage-client'
 import { formatYear, tmdbImageUrl } from '@/lib/utils'
 import type { SearchApiResponse } from '@/types'
 
@@ -46,6 +47,7 @@ export default function SearchResultsClient({ query }: { query: string }) {
       })
       .then(data => {
         setResults(data)
+        trackUsage('search', { value: data.movies.length + data.people.length, properties: { query, surface: '/search' } })
         setStatus('success')
       })
       .catch(reason => {

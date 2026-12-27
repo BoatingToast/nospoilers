@@ -4,6 +4,10 @@
     {
       "path": "/api/cron/cleanup-movie-uploads",
       "schedule": "0 4 * * *"
+    },
+    {
+      "path": "/api/cron/collect-entertainment",
+      "schedule": "0 6 * * *"
     }
   ]
 }

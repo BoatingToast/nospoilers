@@ -388,4 +388,49 @@ export async function getHiddenGems(): Promise<TMDbSearchResponse> {
   })
 }
 
+// ─── Catalog collection ──────────────────────────────────────────────────────
+
+export type CatalogMedia = 'movie' | 'tv'
+export interface CatalogListItem {
+  id: number
+  title?: string
+  name?: string
+  adult?: boolean
+  poster_path?: string | null
+  release_date?: string
+  first_air_date?: string
+  original_language?: string
+  popularity?: number
+  vote_average?: number
+  vote_count?: number
+}
+
+export async function getCatalogList(path: string, page = 1): Promise<CatalogListItem[]> {
+  const data = await tmdbFetch<{ results?: CatalogListItem[] }>(path, { page: String(page) }, 3600)
+  return data.results ?? []
+}
+
+type Named = { name: string }
+export interface CatalogDetail extends CatalogListItem {
+  genres?: Named[]
+  production_countries?: Array<{ iso_3166_1: string }>
+  origin_country?: string[]
+  production_companies?: Named[]
+  networks?: Named[]
+  created_by?: Named[]
+  credits?: { cast?: Named[]; crew?: Array<Named & { job: string }> }
+  keywords?: { keywords?: Named[]; results?: Named[] }
+  'watch/providers'?: { results?: Record<string, { flatrate?: Array<{ provider_name: string }> }> }
+  runtime?: number | null
+  number_of_seasons?: number
+  number_of_episodes?: number
+  budget?: number
+  revenue?: number
+  status?: string
+}
+
+export async function getCatalogDetail(media: CatalogMedia, id: number): Promise<CatalogDetail> {
+  return tmdbFetch(`/${media}/${id}`, { append_to_response: 'credits,keywords,watch/providers' }, 3600)
+}
+
 export type { TMDbMovie, TMDbMovieDetail, TMDbCredits, TMDbSearchResponse }

@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom'
 import Image from 'next/image'
 import Link from 'next/link'
 import { PersonIcon } from '@/components/icons'
+import { trackUsage } from '@/lib/usage-client'
 import { tmdbImageUrl, formatYear } from '@/lib/utils'
 import type { SearchApiResponse, TMDbMovie, TMDbPerson } from '@/types'
 
@@ -74,6 +75,16 @@ export default function SearchModal({ compact = false, enableShortcut = true }: 
     clearTimeout(timer.current)
     request.current?.abort()
   }, [])
+
+  // Wait until typing settles, so half-typed words are not counted as searches.
+  useEffect(() => {
+    const settled = query.trim()
+    if (!open || !settled || loading || error) return
+    const settledTimer = setTimeout(() => trackUsage('search', {
+      value: movies.length + people.length, properties: { query: settled, surface: '/quick-search' },
+    }), 1500)
+    return () => clearTimeout(settledTimer)
+  }, [open, query, loading, error, movies.length, people.length])
 
   useEffect(() => {
     if (open) setTimeout(() => inputRef.current?.focus(), 50)

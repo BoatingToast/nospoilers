@@ -208,8 +208,9 @@ cohorts, and uncertainty. Use the same stable work ID across repeat studies.
 Viewers consent at `/audience/[code]`, with a separate optional choice for shared
 research datasets; they can correct feedback or withdraw their participation.
 
-`/admin` is restricted to `emoon0108@gmail.com` with an explicit database grant.
-It includes product-direction signals, data-contract checks, quality review,
+`/admin` is the platform workspace, restricted to `emoon0108@gmail.com` with an
+explicit database grant. See [`docs/platform-admin.md`](docs/platform-admin.md).
+Its Audience research section, `/admin/research`, includes product-direction signals, data-contract checks, quality review,
 event exploration, dataset versioning, and audit records. Run `npm run db:deploy`
 before using the feature. Text studies and analytics need no AI-provider key.
 See [`docs/audience-engine.md`](docs/audience-engine.md) for setup, administrator

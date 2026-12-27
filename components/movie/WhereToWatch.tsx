@@ -6,6 +6,7 @@ import Button from '@/components/ui/Button'
 import Modal from '@/components/ui/Modal'
 import { ArrowRightIcon, WhereToWatchIcon } from '@/components/icons'
 import type { MovieWatchProvider } from '@/lib/movie-uploads'
+import { trackUsage } from '@/lib/usage-client'
 import { tmdbImageUrl } from '@/lib/utils'
 
 interface Props {
@@ -52,7 +53,7 @@ export default function WhereToWatch({ movieTitle, providers, region = 'US' }: P
 
   return (
     <>
-      <Button onClick={() => setOpen(true)} aria-expanded={open} aria-haspopup="dialog">
+      <Button onClick={() => { trackUsage('providers_open'); setOpen(true) }} aria-expanded={open} aria-haspopup="dialog">
         <WhereToWatchIcon size={16} />
         Where to watch
         <span className="rounded-full bg-black/15 px-1.5 py-0.5 text-xs leading-none tabular-nums">
@@ -83,6 +84,8 @@ export default function WhereToWatch({ movieTitle, providers, region = 'US' }: P
                 <li key={`${provider.name}-${provider.url}`}>
                   <a
                     href={provider.url}
+                    data-usage-provider={provider.name}
+                    onClick={() => trackUsage('provider_click', { properties: { provider: provider.name } })}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="group flex min-h-16 min-w-0 items-center gap-3 rounded-xl px-3 py-2.5 transition-colors duration-150 hover:bg-ns-surface-2"

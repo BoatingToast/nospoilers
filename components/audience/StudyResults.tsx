@@ -58,8 +58,8 @@ export default function StudyResults({ id, admin = false }: { id: string; admin?
   }
   return (
     <div className="space-y-7">
-      <Button href={admin ? '/admin' : '/creator/audience'} variant="ghost">
-        {admin ? 'Admin workspace' : 'All audience studies'}
+      <Button href={admin ? '/admin/research' : '/creator/audience'} variant="ghost">
+        {admin ? 'Audience research' : 'All audience studies'}
       </Button>
       <DataState error={error} loading={loading && !data} retry={reload} />
       {data && (

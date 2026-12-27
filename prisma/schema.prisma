@@ -116,6 +116,10 @@ model User {
   audienceAuditActions AudienceAudit[]
   audienceDatasets AudienceDataset[]
 
+  // First-party usage analytics (see docs/platform-admin.md)
+  usageEvents             UsageEvent[]
+  usageOptOut             UsageOptOut?
+
   @@index([email])
   @@index([username])
 }
@@ -1254,4 +1258,107 @@ model ResumeAnswerCache {
 
   @@unique([userId, titleId, checkpointId, sourceVersion, questionHash], map: "ResumeAnswerCache_userId_titleId_checkpointId_sourceVersion_que")
   @@index([userId, titleId, createdAt(sort: Desc)])
+}
+
+// ─── Platform intelligence ───────────────────────────────────────────────────
+
+// First-party product usage. Names and properties are whitelisted in
+// lib/usage-events.ts. IP addresses and user agents are never stored, and rows
+// are deleted after the retention window by the daily collection job.
+model UsageEvent {
+  id         String   @id @default(cuid())
+  name       String   @db.VarChar(32)
+  // Random value held in page memory. It is never written to the device.
+  visitId    String   @db.VarChar(36)
+  userId     String?
+  user       User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  route      String   @db.VarChar(80)
+  tmdbId     Int?
+  value      Float?
+  properties Json     @default("{}")
+  referrer   String?  @db.VarChar(100)
+  device     String   @db.VarChar(10)
+  browser    String   @db.VarChar(16)
+  country    String?  @db.VarChar(2)
+  createdAt  DateTime @default(now())
+
+  @@index([createdAt(sort: Desc)])
+  @@index([name, createdAt(sort: Desc)])
+  @@index([tmdbId, createdAt(sort: Desc)])
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([visitId, createdAt])
+}
+
+// A row means this member turned usage analytics off. Kept apart from
+// UserPrivacy so existing privacy reads never depend on this migration.
+model UsageOptOut {
+  userId    String   @id
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+}
+
+// Entertainment market data from TMDb: current facts per film or series.
+model CatalogTitle {
+  mediaType        String    @db.VarChar(8) // movie | tv
+  tmdbId           Int
+  title            String
+  posterPath       String?
+  releaseDate      String?   @db.VarChar(10)
+  originalLanguage String?   @db.VarChar(8)
+  genres           String[]  @default([])
+  countries        String[]  @default([])
+  companies        String[]  @default([])
+  keywords         String[]  @default([])
+  creators         String[]  @default([])
+  topCast          String[]  @default([])
+  streamingUs      String[]  @default([])
+  runtime          Int?
+  seasons          Int?
+  episodes         Int?
+  budget           BigInt?
+  revenue          BigInt?
+  status           String?   @db.VarChar(40)
+  popularity       Float     @default(0)
+  voteAverage      Float     @default(0)
+  voteCount        Int       @default(0)
+  firstSeenAt      DateTime  @default(now())
+  lastSeenAt       DateTime  @default(now())
+  detailsAt        DateTime?
+
+  snapshots CatalogSnapshot[]
+
+  @@id([mediaType, tmdbId])
+  @@index([popularity(sort: Desc)])
+  @@index([detailsAt])
+  @@index([lastSeenAt])
+}
+
+// One observation per title per UTC day, so movement can be charted.
+model CatalogSnapshot {
+  mediaType    String       @db.VarChar(8)
+  tmdbId       Int
+  day          DateTime     @db.Date
+  popularity   Float
+  voteAverage  Float
+  voteCount    Int
+  trendingRank Int?
+  popularRank  Int?
+  lists        String[]     @default([])
+  title        CatalogTitle @relation(fields: [mediaType, tmdbId], references: [mediaType, tmdbId], onDelete: Cascade)
+
+  @@id([mediaType, tmdbId, day])
+  @@index([day, mediaType])
+}
+
+model CollectionRun {
+  id         String    @id @default(cuid())
+  status     String    @default("running") @db.VarChar(12) // running | completed | partial | failed
+  startedAt  DateTime  @default(now())
+  finishedAt DateTime?
+  titles     Int       @default(0)
+  details    Int       @default(0)
+  errors     Int       @default(0)
+  message    String?   @db.VarChar(300)
+
+  @@index([startedAt(sort: Desc)])
 }

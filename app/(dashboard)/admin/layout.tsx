@@ -1,14 +1,15 @@
-import { notFound, redirect } from 'next/navigation'
-import { audienceUser } from '@/lib/audience-api'
-import { AudienceError } from '@/lib/audience-engine'
+import type { Metadata } from 'next'
+import AdminNav from '@/components/admin/AdminNav'
+import { requireAdminPage } from '@/lib/admin-page'
+
+export const metadata: Metadata = { title: 'Admin', robots: { index: false, follow: false } }
 
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
-  try {
-    await audienceUser(true)
-  } catch (error) {
-    if (error instanceof AudienceError && error.status === 401) redirect('/login')
-    if (error instanceof AudienceError && error.status === 403) notFound()
-    throw error
-  }
-  return children
+  await requireAdminPage()
+  return (
+    <div className="lg:grid lg:grid-cols-[13rem_minmax(0,1fr)] lg:gap-10">
+      <AdminNav />
+      <div className="mt-6 min-w-0 lg:mt-0">{children}</div>
+    </div>
+  )
 }
