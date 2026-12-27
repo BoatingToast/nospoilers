@@ -211,7 +211,7 @@ function ProfileDropdown({ username, avatarUrl, isAdmin }: { username: string; a
             </div>
           ))}
 
-          {isAdmin && <Link href="/admin" role="menuitem" onClick={() => closeMenu()} className="flex min-h-11 items-center gap-2.5 rounded-lg px-3 text-sm font-semibold text-ns-secondary-readable hover:bg-ns-surface-3"><LockIcon size={15} />Audience intelligence admin</Link>}
+          {isAdmin && <Link href="/admin" role="menuitem" onClick={() => closeMenu()} className="flex min-h-11 items-center gap-2.5 rounded-lg px-3 text-sm font-semibold text-ns-secondary-readable hover:bg-ns-surface-3"><LockIcon size={15} />Admin workspace</Link>}
 
           <button
             type="button"
@@ -437,7 +437,7 @@ export default function Navbar() {
                 </nav>
               ))}
 
-              {session?.user.isAdmin && <Link href="/admin" className="m-2 flex min-h-11 items-center gap-3 rounded-xl px-3 text-sm font-semibold text-ns-secondary-readable hover:bg-ns-surface-3"><LockIcon size={16} />Audience intelligence admin</Link>}
+              {session?.user.isAdmin && <Link href="/admin" className="m-2 flex min-h-11 items-center gap-3 rounded-xl px-3 text-sm font-semibold text-ns-secondary-readable hover:bg-ns-surface-3"><LockIcon size={16} />Admin workspace</Link>}
             </div>
 
             <div className="flex-shrink-0 border-t border-ns-border p-3">

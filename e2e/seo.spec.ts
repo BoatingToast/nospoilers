@@ -126,7 +126,7 @@ test('invalid movie IDs render a noindex not-found page instead of a duplicate m
 })
 
 test('public pages have their own canonicals while account and search pages are noindex', async ({ request }) => {
-  for (const path of ['/discover', '/movie-recommendations', '/movie-recommendations/new-movies', '/theater', '/privacy/extension']) {
+  for (const path of ['/discover', '/movie-recommendations', '/movie-recommendations/new-movies', '/theater', '/privacy', '/privacy/extension']) {
     const response = await request.get(path, { headers: crawler })
     expect(response.status(), path).toBe(200)
     expect(await response.text()).toContain(`<link rel="canonical" href="${origin}${path}"`)

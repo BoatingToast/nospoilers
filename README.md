@@ -107,6 +107,14 @@ checkpoint; the server validates those IDs and renders the stored evidence text.
 See [`docs/where-was-i.md`](docs/where-was-i.md) for the threat model, ingestion
 format, rollback behavior, and demo script.
 
+### Film graph and recommendations
+
+Recommendations use a film graph built from open data. The built file ships in
+`data/film-graph`, so nothing is needed to run the app. See
+[`docs/film-graph.md`](docs/film-graph.md) to rebuild it and
+[`docs/recommendation-engine.md`](docs/recommendation-engine.md) for how ranking
+and learning work.
+
 ### Chrome extension
 
 The standalone NoSpoilers Shield extension lives in [`extension/`](extension/README.md).
@@ -172,6 +180,7 @@ nospoilers/
 | `npm run ingest:where-was-i` | Validate and ingest the original Where Was I? demo corpus |
 | `npm run eval:where-was-i` | Run the deterministic adversarial leakage/usefulness evaluation |
 | `npm run test:where-was-i` | Run Where Was I? boundary and cache-isolation unit tests |
+| `npm run eval:recommender` | Replay viewing histories through the ranking engine; see `docs/recommendation-engine.md` |
 | `npm run test:e2e` | Run hermetic Playwright journeys in desktop and mobile Chromium |
 | `npm run test:e2e:ui` | Open Playwright's interactive test runner |
 | `npm run test:extension` | Run the extension classifier and manifest tests |
@@ -208,8 +217,9 @@ cohorts, and uncertainty. Use the same stable work ID across repeat studies.
 Viewers consent at `/audience/[code]`, with a separate optional choice for shared
 research datasets; they can correct feedback or withdraw their participation.
 
-`/admin` is restricted to `emoon0108@gmail.com` with an explicit database grant.
-It includes product-direction signals, data-contract checks, quality review,
+`/admin` is the platform workspace, restricted to `emoon0108@gmail.com` with an
+explicit database grant. See [`docs/platform-admin.md`](docs/platform-admin.md).
+Its Audience research section, `/admin/research`, includes product-direction signals, data-contract checks, quality review,
 event exploration, dataset versioning, and audit records. Run `npm run db:deploy`
 before using the feature. Text studies and analytics need no AI-provider key.
 See [`docs/audience-engine.md`](docs/audience-engine.md) for setup, administrator

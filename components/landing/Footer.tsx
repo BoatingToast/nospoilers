@@ -24,6 +24,7 @@ const PRODUCT_LINKS = [
   { href: '/movie-recommendations', label: 'Movie recommendations' },
   { href: '/pro', label: 'NoSpoilers Pro' },
   { href: '/#shield', label: 'NoSpoilers Shield' },
+  { href: '/privacy', label: 'Privacy' },
   { href: '/privacy/extension', label: 'Shield privacy' },
 ]
 

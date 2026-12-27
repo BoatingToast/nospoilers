@@ -14,7 +14,10 @@ import {
   rankForContext,
   scoreForContext,
   type RankedMovie,
+  type TasteContext,
 } from './taste-engine'
+import { getFilmGraph } from './film-graph'
+import { recordExposures } from './recommendation-learning'
 import { getTopRatedMovies } from './tmdb'
 import type { DNAScores, RecommendationMood } from '@/types'
 
@@ -49,6 +52,8 @@ export interface EnrichedRec {
   matchScore:       number   // 0-100
   group:            RecGroup
   explanation:      string   // one compelling sentence
+  /** Identifies this showing, so the ranking can learn. Absent when opted out. */
+  exposureId?:      string
   // Attribution (used by Why? modal)
   matchedFavorites: string[]       // "Because you liked …"
   matchedRatings:   MatchedRating[] // "Because you rated …"
@@ -106,6 +111,7 @@ const yearOf = (date: string | null) => Number(date?.slice(0, 4)) || 0
 export async function getCuratedRecs(
   userId: string,
   mood?: RecommendationMood,
+  options: { record?: boolean } = {},
 ): Promise<CuratedRecGroups> {
   const [context, profile, acclaimed] = await Promise.all([
     loadTasteContext(userId),
@@ -120,7 +126,9 @@ export async function getCuratedRecs(
   const available = () => ranked.filter(item => !used.has(item.movie.id))
   const take = (items: RankedMovie[]) => { items.forEach(item => used.add(item.movie.id)); return items }
 
+  const shown = new Map<number, RankedMovie>()
   const present = (item: RankedMovie, group: RecGroup, extra: Partial<EnrichedRec> = {}): EnrichedRec => {
+    shown.set(item.movie.id, item)
     const { movie, score, vibe } = item
     const because = score.because.slice(0, 3)
     const affinity = movie.genreIds
@@ -216,7 +224,7 @@ export async function getCuratedRecs(
     [...classics.values()].filter(item => item.movie.voteAverage >= 7).sort((a, b) => b.score.value - a.score.value), 8,
   ).map(item => present(item, 'rediscover-classics', { classicEra: `${Math.floor(yearOf(item.movie.releaseDate) / 10) * 10}s` }))
 
-  return {
+  const groups: CuratedRecGroups = {
     nextFavorite:       weThinkYoudLike[0] ? present(weThinkYoudLike[0], 'we-think-youd-like') : null,
     weThinkYoudLike:    weThinkYoudLike.map(item => present(item, 'we-think-youd-like')),
     similarToFavorites,
@@ -227,6 +235,26 @@ export async function getCuratedRecs(
       ? topTraits.map(key => ({ ...DNA_META[key], score: Number(userDNA[key].toFixed(1)) }))
       : [],
   }
+  return options.record ? withExposures(context, groups, shown) : groups
+}
+
+const SHELVES = ['weThinkYoudLike', 'similarToFavorites', 'dnaBasedPicks', 'expandYourTaste', 'rediscoverClassics'] as const
+
+/** Record each shelf in display order and give every pick its exposure ID. */
+async function withExposures(
+  context: TasteContext, groups: CuratedRecGroups, shown: Map<number, RankedMovie>,
+): Promise<CuratedRecGroups> {
+  const films = SHELVES.flatMap(shelf => groups[shelf].flatMap((rec, position) => {
+    const item = shown.get(rec.tmdbId)
+    return item ? [{ tmdbId: rec.tmdbId, surface: shelf, position, value: item.shippedValue, parts: item.score.parts }] : []
+  }))
+  const ids = await recordExposures(context.userId, films, context.ranker, (await getFilmGraph()).version)
+  const label = (rec: EnrichedRec, shelf: string) => ({ ...rec, exposureId: ids.get(`${shelf}:${rec.tmdbId}`) })
+  const labelled = { ...groups }
+  for (const shelf of SHELVES) labelled[shelf] = groups[shelf].map(rec => label(rec, shelf))
+  // The hero is the first pick of the first shelf, so they share an exposure.
+  labelled.nextFavorite = groups.nextFavorite && label(groups.nextFavorite, SHELVES[0])
+  return labelled
 }
 
 function empty(): CuratedRecGroups {

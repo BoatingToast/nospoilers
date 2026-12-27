@@ -9,7 +9,7 @@ export const revalidate = 3600
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const pages: MetadataRoute.Sitemap = [
-    '/', '/discover', '/movie-recommendations', '/pro', '/theater', '/privacy/extension',
+    '/', '/discover', '/movie-recommendations', '/pro', '/theater', '/privacy', '/privacy/extension',
     ...MOVIE_GUIDES.map(guidePath),
   ].map(path => ({ url: absoluteUrl(path) }))
 

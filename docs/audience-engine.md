@@ -14,7 +14,7 @@ required.
 - `/audience`: signed-in member discovery of active, discoverable studies.
 - `/audience/[code]`: invitation, study consent, assigned preview, feedback,
   corrections, and withdrawal. Public metadata excludes preview contents.
-- `/admin`: restricted data workspace, quality review, event explorer, dataset
+- `/admin/research`: restricted data workspace, quality review, event explorer, dataset
   registry, and audit trail. The Direction view summarizes product adoption,
   media evidence, preference coverage, data-contract failures, and operational
   collection priorities with explicit supporting counts.

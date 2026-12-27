@@ -6,6 +6,7 @@ import PosterImage from '@/components/discover/PosterImage'
 import GrowBar from '@/components/movie/GrowBar'
 import Badge from '@/components/ui/Badge'
 import Button from '@/components/ui/Button'
+import ExposureArea from './ExposureArea'
 import RecBreakdownModal from './RecBreakdownModal'
 import {
   ThumbUpIcon,
@@ -44,7 +45,7 @@ export default function NextFavoriteHero({ rec, onFeedback }: Props) {
   }
 
   return (
-    <div>
+    <ExposureArea id={rec.exposureId}>
       <section aria-labelledby="next-favorite-title" className="rounded-3xl bg-ns-surface p-6 sm:p-10">
         <div className="grid gap-7 sm:grid-cols-[13rem_minmax(0,1fr)] sm:gap-10 lg:grid-cols-[16rem_minmax(0,1fr)]">
           <div className="relative mx-auto aspect-[2/3] w-44 overflow-hidden rounded-xl bg-ns-surface-2 shadow-2xl sm:w-full">
@@ -127,6 +128,6 @@ export default function NextFavoriteHero({ rec, onFeedback }: Props) {
       {showWhy && (
         <RecBreakdownModal rec={rec} onClose={() => setShowWhy(false)} />
       )}
-    </div>
+    </ExposureArea>
   )
 }

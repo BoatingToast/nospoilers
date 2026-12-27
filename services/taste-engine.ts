@@ -7,6 +7,7 @@ import {
 import {
   adjustScore,
   buildTasteModel,
+  matchPercent,
   ratingWeights,
   scoreMovie,
   type MovieFacts,
@@ -14,7 +15,10 @@ import {
   type TasteModel,
   type TasteScore,
 } from '@/lib/recommender/engine'
+import type { FilmGraph } from '@/lib/recommender/film-graph'
+import { getFilmGraph } from './film-graph'
 import { computeMovieVibe } from './movie-vibe'
+import { rankerFor, type MemberRanker } from './recommendation-learning'
 import { getRecommendationPreferenceProfile } from './recommendation-preferences'
 import { getMoviesByGenre, getMovieTasteFacts, getTopRatedMovies } from './tmdb'
 import type { DNAScores, RecommendationMood, TMDbMovie } from '@/types'
@@ -25,6 +29,8 @@ const MAX_LOVED_ANCHORS = 24
 const MAX_DISLIKED_ANCHORS = 6
 /** Every rating shapes genre taste, but only the strongest shape content taste. */
 const MAX_EVIDENCE = 150
+/** Films only our own graph found, fetched per loved film followed. */
+const GRAPH_PICKS_PER_ANCHOR = 1.5
 /** Candidates that earn a detail request before the final ranking. */
 const SHORTLIST = 40
 const THIN_POOL = 60
@@ -50,11 +56,14 @@ export interface TasteContext {
   preferences: RecommendationPreferenceProfile
   genreIds: number[]
   favorites: { id: number; title: string }[]
+  ranker: MemberRanker
 }
 
 export interface RankedMovie {
   movie: MovieFacts
   score: TasteScore
+  /** The value before any learned correction, which is what learning needs. */
+  shippedValue: number
   vibe: DNAScores
 }
 
@@ -130,7 +139,7 @@ function isShowable(movie: MovieFacts): boolean {
 /** Read everything a member has told us, directly or through their activity. */
 export async function loadTasteContext(userId: string): Promise<TasteContext | null> {
   const listing = { tmdbId: true, title: true, posterPath: true, releaseDate: true, genreIds: true } as const
-  const [user, preferences] = await Promise.all([
+  const [user, preferences, ranker] = await Promise.all([
     prisma.user.findUnique({
       where: { id: userId },
       select: {
@@ -155,6 +164,7 @@ export async function loadTasteContext(userId: string): Promise<TasteContext | n
       },
     }),
     getRecommendationPreferenceProfile(userId),
+    rankerFor(userId),
   ])
   if (!user) return null
 
@@ -206,6 +216,7 @@ export async function loadTasteContext(userId: string): Promise<TasteContext | n
 
   return {
     userId,
+    ranker,
     evidence: [...evidence.values()],
     excludedIds: new Set([
       ...watchedIds,
@@ -222,19 +233,39 @@ export async function loadTasteContext(userId: string): Promise<TasteContext | n
   }
 }
 
+/** The unseen films our graph links most strongly to what this person loves. */
+function graphPicks(graph: FilmGraph, evidence: TasteEvidence[], skip: Set<number>, limit: number): number[] {
+  const totals = new Map<number, number>()
+  for (const { movie, weight } of evidence) {
+    if (weight === 0) continue
+    for (const link of graph.links(movie.id)) {
+      if (!skip.has(link.id)) totals.set(link.id, (totals.get(link.id) ?? 0) + link.strength * weight)
+    }
+  }
+  return [...totals].filter(([, total]) => total > 0).sort((a, b) => b[1] - a[1] || a[0] - b[0]).slice(0, limit).map(([id]) => id)
+}
+
 /**
  * Follow the films that matter most to this person. Returns their evidence
  * with full details filled in, and every film those details point to.
  */
 export async function expandEvidence(context: TasteContext, maxLoved = MAX_LOVED_ANCHORS) {
+  const graph = await getFilmGraph()
   const byStrength = [...context.evidence].sort((a, b) => Math.abs(b.weight) - Math.abs(a.weight))
   const loved = byStrength.filter(item => item.weight > 0.2).slice(0, maxLoved)
   const disliked = byStrength.filter(item => item.weight < -0.4).slice(0, Math.min(MAX_DISLIKED_ANCHORS, maxLoved))
   const anchors = [...loved, ...disliked]
-  const results = await mapLimited(anchors, CONCURRENCY, item => getMovieTasteFacts(item.movie.id))
+  // The graph needs no requests of its own, so every rating can contribute.
+  const picks = graphPicks(graph, byStrength, new Set([...context.excludedIds, ...context.evidence.map(item => item.movie.id)]),
+    Math.ceil(anchors.length * GRAPH_PICKS_PER_ANCHOR))
+  const lookups = await mapLimited([...anchors.map(item => item.movie.id), ...picks], CONCURRENCY, id => getMovieTasteFacts(id))
+  const results = lookups.slice(0, anchors.length)
 
   const detailed = new Map<number, MovieFacts>()
   const pool = new Map<number, MovieFacts>()
+  for (const pick of lookups.slice(anchors.length)) {
+    if (pick.status === 'fulfilled') pool.set(pick.value.facts.id, pick.value.facts)
+  }
   let available = anchors.length === 0
   results.forEach((result, index) => {
     if (result.status === 'rejected') return
@@ -245,7 +276,9 @@ export async function expandEvidence(context: TasteContext, maxLoved = MAX_LOVED
   })
 
   return {
-    evidence: byStrength.slice(0, MAX_EVIDENCE).map(item => ({ ...item, movie: detailed.get(item.movie.id) ?? item.movie })),
+    evidence: byStrength.slice(0, MAX_EVIDENCE).map(item => ({
+      ...item, movie: { ...(detailed.get(item.movie.id) ?? item.movie), graphLinks: graph.links(item.movie.id) },
+    })),
     pool,
     available,
   }
@@ -253,7 +286,7 @@ export async function expandEvidence(context: TasteContext, maxLoved = MAX_LOVED
 
 /** One person's score for one film, with their preferences and mood applied. */
 export function scoreForContext(
-  context: Pick<TasteContext, 'preferences'>,
+  context: Pick<TasteContext, 'preferences' | 'ranker'>,
   model: TasteModel,
   movie: MovieFacts,
   options: { mood?: RecommendationMood; allowClassics?: boolean } = {},
@@ -263,14 +296,22 @@ export function scoreForContext(
   const adjust = (mood?: RecommendationMood) => preferenceScoreAdjustment(asPreferenceCandidate(movie), context.preferences, {
     movieDNA: vibe,
     mood,
-    sourceStrength: Math.min(1, 0.3 + score.parts.connections * 0.4),
+    sourceStrength: Math.min(1, 0.3 + (score.parts.connections + score.parts.readers) * 0.4),
     allowClassics: options.allowClassics,
   })
   // Points on the old -35..18 scale. Tonight's mood is a direct request, so it
   // counts for more than a slider set once during onboarding.
   const standing = Math.max(-35, adjust())
   const tonight = options.mood ? Math.max(-35, adjust(options.mood)) - standing : 0
-  return { movie, vibe, score: adjustScore(score, standing / 18 + tonight / 8) }
+  const shipped = adjustScore(score, standing / 18 + tonight / 8)
+  return {
+    movie, vibe, shippedValue: shipped.value,
+    score: {
+      ...shipped,
+      value: shipped.value + context.ranker.explored(score.parts),
+      match: matchPercent(shipped.value + context.ranker.expected(score.parts)),
+    },
+  }
 }
 
 export interface RankOptions {
@@ -347,6 +388,7 @@ export function explainScore({ movie, score }: Pick<RankedMovie, 'movie' | 'scor
   if (first && second && second.strength > first.strength * 0.4) {
     return `Closely linked to both ${first.title} and ${second.title}, two films you go for.`
   }
+  if (first?.readTogether) return `People who look up ${first.title} often look this one up next.`
   if (first?.sharedCast.length) return `Stars ${first.sharedCast[0]}, and is closely linked to ${describe(first)}.`
   if (first) return `Closely linked to ${describe(first)}.`
 

@@ -136,9 +136,12 @@ export function Panel({
 export function Distribution({
   rows,
   empty = 'No observations collected yet.',
+  verbatim = false,
 }: {
   rows: Array<{ label: string; count: number }>
   empty?: string
+  /** Show labels exactly as given, for site and campaign names. */
+  verbatim?: boolean
 }) {
   const max = Math.max(1, ...rows.map((r) => r.count))
   if (!rows.length) return <p className="text-base text-ns-muted">{empty}</p>
@@ -147,7 +150,9 @@ export function Distribution({
       {rows.map((row) => (
         <div key={row.label}>
           <div className="mb-2 flex items-center justify-between gap-3 text-sm">
-            <dt className="capitalize text-ns-muted">{row.label.replaceAll('_', ' ')}</dt>
+            <dt className={`text-ns-muted ${verbatim ? 'break-all' : 'capitalize'}`}>
+              {verbatim ? row.label : row.label.replaceAll('_', ' ')}
+            </dt>
             <dd className="font-semibold tabular-nums text-ns-text">
               {row.count.toLocaleString()}
             </dd>
