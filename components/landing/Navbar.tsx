@@ -38,6 +38,7 @@ const NAV_LINKS: NavLink[] = [
   { href: '/discover', label: 'Discover',    authRequired: false },
   { href: '/my-recommendations', label: 'For You',     authRequired: true },
   { href: '/#shield', label: 'Shield',      authRequired: false, signedOutOnly: true },
+  { href: '/blog', label: 'Blog', authRequired: false },
   { href: '/collections', label: 'Collections', authRequired: false },
   { href: '/movie-night', label: 'Movie Night', authRequired: true },
   { href: '/pro', label: 'Pro',         authRequired: false },

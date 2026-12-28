@@ -20,6 +20,7 @@ const SOCIAL_LINKS: SocialLink[] = [
 ]
 
 const PRODUCT_LINKS = [
+  { href: '/blog', label: 'Film blog' },
   { href: '/discover', label: 'Discover movies' },
   { href: '/movie-recommendations', label: 'Movie recommendations' },
   { href: '/pro', label: 'NoSpoilers Pro' },

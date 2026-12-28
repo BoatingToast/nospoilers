@@ -1,4 +1,5 @@
 import type { MetadataRoute } from 'next'
+import { editions } from '@/lib/blog-editions'
 import { absoluteUrl } from '@/lib/seo'
 import { guidePath, MOVIE_GUIDES } from '@/lib/movie-guides'
 import { getGuideMovies } from '@/services/movie-guides'
@@ -9,6 +10,7 @@ export const revalidate = 3600
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const pages: MetadataRoute.Sitemap = [
+    '/blog', ...editions.map(post => '/blog/' + post.id),
     '/', '/discover', '/movie-recommendations', '/pro', '/theater', '/privacy', '/privacy/extension',
     ...MOVIE_GUIDES.map(guidePath),
   ].map(path => ({ url: absoluteUrl(path) }))

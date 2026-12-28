@@ -225,6 +225,19 @@ before using the feature. Text studies and analytics need no AI-provider key.
 See [`docs/audience-engine.md`](docs/audience-engine.md) for setup, administrator
 provisioning, measurement limits, and verification.
 
+### Film blog
+
+Apply the blog migration with `npm run db:deploy` and refresh the client with
+`npm run db:generate`. Open `/blog` to browse or filter by format. A signed-in
+member can choose a template at `/blog/write` and reopen drafts at `/blog/studio`.
+Drafts autosave after typing stops. Film links use the existing TMDb search.
+
+Review the preview before publishing. The title and introduction are public,
+including in social previews. A spoiler toggle hides the entire section until
+the reader expands it. These sections are present in the public HTML. Unpublish
+withdraws the public copy while retaining the draft. Deletion removes both.
+Publishing uses a revision check to protect edits made in another window.
+
 ### Screening features
 
 Run `npm run db:generate` and `npm run db:deploy` before starting the updated server.
