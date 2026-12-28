@@ -1,6 +1,5 @@
 import type { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/db'
-import { USAGE_RETENTION_DAYS } from '@/lib/usage-events'
 import {
   getCatalogDetail, getCatalogList,
   type CatalogDetail, type CatalogListItem, type CatalogMedia,
@@ -204,9 +203,6 @@ export async function collectEntertainmentData(budgetMs = 42_000) {
 
 async function trimHistory(now: number) {
   const catalogCutoff = new Date(now - CATALOG_RETENTION_DAYS * 86_400_000)
-  await prisma.usageEvent.deleteMany({
-    where: { createdAt: { lt: new Date(now - USAGE_RETENTION_DAYS * 86_400_000) } },
-  })
   await prisma.catalogSnapshot.deleteMany({ where: { day: { lt: catalogCutoff } } })
   // Titles whose stored facts were never refreshed inside the window.
   await prisma.catalogTitle.deleteMany({

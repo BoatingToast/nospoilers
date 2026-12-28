@@ -774,6 +774,7 @@ declare module 'next-auth' {
     }
   }
   interface User {
+    sessionVersion?: number
     id:    string
     image: string | null
     onboardingCompleted?: boolean
@@ -783,6 +784,7 @@ declare module 'next-auth' {
 
 declare module 'next-auth/jwt' {
   interface JWT {
+    sessionVersion?: number
     id:                  string
     image:               string | null
     onboardingCompleted: boolean
