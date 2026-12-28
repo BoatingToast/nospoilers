@@ -173,6 +173,14 @@ try {
   ])
   assert.equal((await db.spoilerZoneMessage.findUniqueOrThrow({ where: { id: messages[0].id } })).voteScore, 0)
   console.log('PASS batched zone membership queries, tied-timestamp pagination and concurrent message votes')
+  // Password recovery atomically advances this counter. Both session consumers
+  // must refuse the old cookie, including JWTs that predate the version claim.
+  await viewer.request('/api/settings/notifications')
+  await db.user.update({ where: { id: viewer.id }, data: { sessionVersion: { increment: 1 } } })
+  await viewer.request('/api/settings/notifications', { expected: 401 })
+  const revoked = await viewer.request('/api/auth/session')
+  assert.ok(!revoked.data?.user)
+  console.log('PASS session revocation for direct JWT routes and NextAuth sessions')
 } finally {
   await db.spoilerZoneMessage.deleteMany({ where: { userId: { in: userIds } } })
   await db.user.deleteMany({ where: { id: { in: userIds } } })

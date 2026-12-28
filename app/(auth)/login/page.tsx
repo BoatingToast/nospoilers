@@ -107,6 +107,10 @@ export default function LoginPage() {
           aria-describedby={error ? 'login-error' : undefined}
         />
 
+        <Link href="/forgot-password" className="self-end font-semibold text-ns-secondary-readable underline underline-offset-4">
+          Forgot password?
+        </Link>
+
         <Button type="submit" variant="primary" size="lg" loading={loading} className="mt-1 w-full">
           Sign In
         </Button>

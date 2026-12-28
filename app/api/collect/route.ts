@@ -1,5 +1,6 @@
 import type { Prisma } from '@prisma/client'
-import { getToken } from '@/lib/get-auth-token'
+import { readSessionToken } from '@/lib/session-cookie'
+import { boundedJson } from '@/lib/bounded-json'
 import { NextRequest } from 'next/server'
 import { prisma } from '@/lib/db'
 import { enforceRateLimit } from '@/lib/rate-limit'
@@ -28,11 +29,9 @@ export async function POST(request: NextRequest) {
 
   let body: { visitId?: unknown; referrer?: unknown; events?: unknown }
   try {
-    const text = await request.text()
-    if (text.length > MAX_USAGE_BODY_BYTES) return invalid(413)
-    body = JSON.parse(text)
-  } catch {
-    return invalid()
+    body = await boundedJson(request, MAX_USAGE_BODY_BYTES)
+  } catch (error) {
+    return invalid(error instanceof RangeError ? 413 : 400)
   }
   const visitId = parseVisitId(body?.visitId)
   if (!visitId || !Array.isArray(body.events) || body.events.length > MAX_EVENTS_PER_REQUEST) return invalid()
@@ -40,14 +39,14 @@ export async function POST(request: NextRequest) {
   if (!events.length) return done()
 
   try {
-    const token = await getToken({ req: request })
+    const token = await readSessionToken({ req: request })
     let userId: string | null = null
     if (token?.id) {
       const user = await prisma.user.findUnique({
         where: { id: token.id as string },
-        select: { id: true, usageOptOut: { select: { userId: true } } },
+        select: { id: true, sessionVersion: true, usageOptOut: { select: { userId: true } } },
       })
-      if (user?.usageOptOut) return done()
+      if (!user || user.sessionVersion !== (token.sessionVersion ?? 0) || user.usageOptOut) return done()
       userId = user?.id ?? null
     }
     const region = request.headers.get('x-vercel-ip-country')?.toUpperCase() ?? ''

@@ -1,0 +1,11 @@
+ALTER TABLE "User" ADD COLUMN "sessionVersion" INTEGER NOT NULL DEFAULT 0, ADD COLUMN "resetDigest" TEXT, ADD COLUMN "resetExpiresAt" TIMESTAMP(3);
+CREATE UNIQUE INDEX "User_resetDigest_key" ON "User"("resetDigest");
+CREATE INDEX "MovieRating_createdAt_idx" ON "MovieRating"("createdAt");
+CREATE INDEX "WatchlistItem_addedAt_idx" ON "WatchlistItem"("addedAt");
+CREATE INDEX "WatchlistItem_tmdbId_idx" ON "WatchlistItem"("tmdbId");
+CREATE INDEX "User_createdAt_idx" ON "User"("createdAt");
+CREATE INDEX "Review_createdAt_idx" ON "Review"("createdAt");
+CREATE INDEX "Collection_createdAt_idx" ON "Collection"("createdAt");
+CREATE INDEX "UserFollow_createdAt_idx" ON "UserFollow"("createdAt");
+CREATE INDEX "MovieNightRoomParticipant_joinedAt_idx" ON "MovieNightRoomParticipant"("joinedAt");
+CREATE INDEX "RecommendationFeedback_createdAt_idx" ON "RecommendationFeedback"("createdAt");

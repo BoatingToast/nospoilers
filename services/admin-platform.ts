@@ -1,59 +1,71 @@
+import { sharedReport } from '@/lib/shared-report'
 import { Prisma } from '@prisma/client'
-import { prisma } from '@/lib/db'
+import { prisma, reporting } from '@/lib/db'
 import { fillDays, type AdminRange } from '@/lib/admin-range'
 
 /** Every deliberate member action, from the records the product already keeps. */
 const MEMBER_ACTIONS = Prisma.sql`(
-  SELECT "userId", "createdAt" AS at FROM "MovieRating"
-  UNION ALL SELECT "userId", "addedAt" FROM "WatchlistItem"
-  UNION ALL SELECT "userId", "createdAt" FROM "Review"
-  UNION ALL SELECT "userId", "createdAt" FROM "SpoilerZoneMessage" WHERE NOT "isDeleted"
-  UNION ALL SELECT "userId", "createdAt" FROM "Collection"
-  UNION ALL SELECT "userId", "createdAt" FROM "RecommendationFeedback"
-  UNION ALL SELECT "userId", "joinedAt" FROM "MovieNightRoomParticipant" WHERE "userId" IS NOT NULL
-  UNION ALL SELECT "followerId", "createdAt" FROM "UserFollow"
+  SELECT "userId", "createdAt" AS at, 'rating' AS kind FROM "MovieRating"
+  UNION ALL SELECT "userId", "addedAt", 'save' AS kind FROM "WatchlistItem"
+  UNION ALL SELECT "userId", "createdAt", 'post' AS kind FROM "Review"
+  UNION ALL SELECT "userId", "createdAt", 'post' AS kind FROM "SpoilerZoneMessage" WHERE NOT "isDeleted"
+  UNION ALL SELECT "userId", "createdAt", 'other' AS kind FROM "Collection"
+  UNION ALL SELECT "userId", "createdAt", 'other' AS kind FROM "RecommendationFeedback"
+  UNION ALL SELECT "userId", "joinedAt", 'other' AS kind FROM "MovieNightRoomParticipant" WHERE "userId" IS NOT NULL
+  UNION ALL SELECT "followerId", "createdAt", 'other' AS kind FROM "UserFollow"
 )`
 
-const SERIES: Record<string, { label: string; from: Prisma.Sql; count: Prisma.Sql }> = {
-  signups: { label: 'New members', from: Prisma.sql`(SELECT id, "createdAt" AS at FROM "User")`, count: Prisma.sql`count(*)` },
-  active: { label: 'Active members', from: MEMBER_ACTIONS, count: Prisma.sql`count(DISTINCT "userId")` },
-  visits: { label: 'Visits', from: Prisma.sql`(SELECT "visitId", "createdAt" AS at FROM "UsageEvent")`, count: Prisma.sql`count(DISTINCT "visitId")` },
-  titleViews: { label: 'Film page views', from: Prisma.sql`(SELECT id, "createdAt" AS at FROM "UsageEvent" WHERE name = 'page_view' AND "tmdbId" IS NOT NULL)`, count: Prisma.sql`count(*)` },
-  ratings: { label: 'Ratings', from: Prisma.sql`(SELECT id, "createdAt" AS at FROM "MovieRating")`, count: Prisma.sql`count(*)` },
-  watchlist: { label: 'Watchlist saves', from: Prisma.sql`(SELECT id, "addedAt" AS at FROM "WatchlistItem")`, count: Prisma.sql`count(*)` },
-  searches: { label: 'Searches', from: Prisma.sql`(SELECT id, "createdAt" AS at FROM "UsageEvent" WHERE name = 'search')`, count: Prisma.sql`count(*)` },
-  community: {
-    label: 'Reviews and messages',
-    from: Prisma.sql`(SELECT id, "createdAt" AS at FROM "Review" UNION ALL SELECT id, "createdAt" FROM "SpoilerZoneMessage" WHERE NOT "isDeleted")`,
-    count: Prisma.sql`count(*)`,
-  },
+const SERIES = {
+  signups: 'New members', active: 'Active members', visits: 'Visits', titleViews: 'Film page views',
+  ratings: 'Ratings', watchlist: 'Watchlist saves', searches: 'Searches', community: 'Reviews and messages',
 }
 
-export async function overviewSeries({ since, previousSince, days }: AdminRange) {
-  return Promise.all(Object.entries(SERIES).map(async ([key, { label, from, count }]) => {
-    const [daily, totals] = await Promise.all([
-      prisma.$queryRaw<Array<{ day: string; value: number }>>`
-        SELECT to_char(at, 'YYYY-MM-DD') AS day, ${count}::int AS value
-        FROM ${from} s WHERE at >= ${previousSince} GROUP BY 1`,
-      // Distinct people cannot be summed from daily counts.
-      prisma.$queryRaw<Array<{ current: boolean; value: number }>>`
-        SELECT at >= ${since} AS current, ${count}::int AS value
-        FROM ${from} s WHERE at >= ${previousSince} GROUP BY 1`,
-    ])
+type Metrics = Record<keyof typeof SERIES, number>
+type Period = { day: string | null; current: boolean }
+
+// Each source is read once. A period subtotal counts a returning person only once.
+async function loadOverview({ since, previousSince, days }: AdminRange) {
+  const [actions, usage] = await Promise.all([
+    reporting.$queryRaw<Array<Period & Pick<Metrics, 'signups' | 'active' | 'ratings' | 'watchlist' | 'community'>>>`
+      SELECT at::date::text AS day, at >= ${since} AS current,
+        count(*) FILTER (WHERE kind = 'signup')::int AS signups,
+        count(DISTINCT "userId")::int AS active,
+        count(*) FILTER (WHERE kind = 'rating')::int AS ratings,
+        count(*) FILTER (WHERE kind = 'save')::int AS watchlist,
+        count(*) FILTER (WHERE kind = 'post')::int AS community
+      FROM (
+        SELECT NULL::text AS "userId", "createdAt" AS at, 'signup' AS kind FROM "User"
+        UNION ALL SELECT * FROM ${MEMBER_ACTIONS} actions
+      ) source WHERE at >= ${previousSince}
+      GROUP BY GROUPING SETS ((2, 1), (2))`,
+    reporting.$queryRaw<Array<Period & Pick<Metrics, 'visits' | 'titleViews' | 'searches'>>>`
+      SELECT "createdAt"::date::text AS day, "createdAt" >= ${since} AS current,
+        count(DISTINCT "visitId")::int AS visits,
+        count(*) FILTER (WHERE name = 'page_view' AND "tmdbId" IS NOT NULL)::int AS "titleViews",
+        count(*) FILTER (WHERE name = 'search')::int AS searches
+      FROM "UsageEvent" WHERE "createdAt" >= ${previousSince}
+      GROUP BY GROUPING SETS ((2, 1), (2))`,
+  ])
+  return (Object.keys(SERIES) as Array<keyof Metrics>).map(key => {
+    const rows: Array<Period & Partial<Metrics>> = [...actions, ...usage]
+    const daily = rows.flatMap(row => row.day && row[key] !== undefined ? [{ day: row.day, value: row[key] }] : [])
+    const total = (current: boolean) => rows.find(row => !row.day && row.current === current && key in row)?.[key] ?? 0
     const previous = fillDays(daily, previousSince, days)
     return {
-      key, label,
-      total: totals.find(row => row.current)?.value ?? 0,
-      previousTotal: totals.find(row => !row.current)?.value ?? 0,
+      key, label: SERIES[key], total: total(true), previousTotal: total(false),
       points: fillDays(daily, since, days).map((point, i) => ({ ...point, previous: previous[i].value })),
     }
-  }))
+  })
 }
+
+export const overviewSeries = sharedReport(loadOverview)
 export type OverviewSeries = Awaited<ReturnType<typeof overviewSeries>>
 
 /** Follows members who joined in the window through their first week. */
-export async function activationFunnel({ since }: AdminRange) {
-  const [row] = await prisma.$queryRaw<Array<Record<'joined' | 'onboarded' | 'acted' | 'returned', number>>>`
+export const activationFunnel = sharedReport(loadActivationFunnel)
+
+async function loadActivationFunnel({ since }: AdminRange) {
+  const [row] = await reporting.$queryRaw<Array<Record<'joined' | 'onboarded' | 'acted' | 'returned', number>>>`
     WITH joined AS (SELECT id, "createdAt", "onboardingCompleted" FROM "User" WHERE "createdAt" >= ${since}),
     acts AS (
       SELECT j.id, bool_or(true) AS acted, bool_or(a.at >= j."createdAt" + interval '1 day') AS returned
@@ -82,8 +94,16 @@ export interface TitleDemand {
 }
 
 /** What people want to watch. Intent signals weigh more than a page view. */
-export async function titleDemand({ since }: AdminRange, take = 100) {
-  return prisma.$queryRaw<TitleDemand[]>`
+const topTitles = sharedReport((range) => loadTitleDemand(range, 100))
+const overviewTitles = sharedReport((range) => loadTitleDemand(range, 8))
+
+export function titleDemand(range: AdminRange, take = 100) {
+  if (take === 100) return topTitles(range)
+  return take === 8 ? overviewTitles(range) : loadTitleDemand(range, take)
+}
+
+async function loadTitleDemand({ since }: AdminRange, take: number) {
+  return reporting.$queryRaw<TitleDemand[]>`
     WITH signals AS (
       SELECT "tmdbId", NULL::text AS title, NULL::text AS poster,
         (name = 'page_view')::int AS views, (name = 'title_click')::int AS clicks,
@@ -139,12 +159,14 @@ export async function memberList(search: string, page: number) {
 
 type Count = { label: string; count: number }
 
-export async function behaviorReport({ since }: AdminRange) {
-  const breakdown = (column: Prisma.Sql, extra = Prisma.empty) => prisma.$queryRaw<Count[]>`
+export const behaviorReport = sharedReport(loadBehaviorReport)
+
+async function loadBehaviorReport({ since }: AdminRange) {
+  const breakdown = (column: Prisma.Sql, extra = Prisma.empty) => reporting.$queryRaw<Count[]>`
     SELECT ${column} AS label, count(DISTINCT "visitId")::int AS count FROM "UsageEvent"
     WHERE name = 'page_view' AND "createdAt" >= ${since} ${extra} GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 12`
   const [routes, referrers, devices, browsers, countries, campaigns, providers, outbound, vitals, errors, visits] = await Promise.all([
-    prisma.$queryRaw<Array<{ route: string; views: number; visits: number; seconds: number | null; scroll: number | null }>>`
+    reporting.$queryRaw<Array<{ route: string; views: number; visits: number; seconds: number | null; scroll: number | null }>>`
       SELECT route, (count(*) FILTER (WHERE name = 'page_view'))::int AS views, count(DISTINCT "visitId")::int AS visits,
         percentile_cont(0.5) WITHIN GROUP (ORDER BY value) FILTER (WHERE name = 'page_leave') AS seconds,
         (avg((properties->>'scroll')::float) FILTER (WHERE name = 'page_leave'))::float AS scroll
@@ -156,17 +178,17 @@ export async function behaviorReport({ since }: AdminRange) {
     breakdown(Prisma.sql`country`, Prisma.sql`AND country IS NOT NULL`),
     breakdown(Prisma.sql`concat_ws(' / ', properties->>'source', properties->>'campaign')`,
       Prisma.sql`AND (properties ? 'source' OR properties ? 'campaign')`),
-    prisma.$queryRaw<Count[]>`SELECT properties->>'provider' AS label, count(*)::int AS count FROM "UsageEvent"
+    reporting.$queryRaw<Count[]>`SELECT properties->>'provider' AS label, count(*)::int AS count FROM "UsageEvent"
       WHERE name = 'provider_click' AND properties ? 'provider' AND "createdAt" >= ${since} GROUP BY 1 ORDER BY 2 DESC LIMIT 12`,
-    prisma.$queryRaw<Count[]>`SELECT properties->>'host' AS label, count(*)::int AS count FROM "UsageEvent"
+    reporting.$queryRaw<Count[]>`SELECT properties->>'host' AS label, count(*)::int AS count FROM "UsageEvent"
       WHERE name = 'outbound_click' AND properties ? 'host' AND "createdAt" >= ${since} GROUP BY 1 ORDER BY 2 DESC LIMIT 12`,
-    prisma.$queryRaw<Array<{ metric: string; p75: number; samples: number }>>`
+    reporting.$queryRaw<Array<{ metric: string; p75: number; samples: number }>>`
       SELECT properties->>'metric' AS metric, percentile_cont(0.75) WITHIN GROUP (ORDER BY value) AS p75, count(*)::int AS samples
       FROM "UsageEvent" WHERE name = 'web_vital' AND value IS NOT NULL AND "createdAt" >= ${since} GROUP BY 1 ORDER BY 1`,
-    prisma.$queryRaw<Array<{ route: string; error: string; count: number }>>`
+    reporting.$queryRaw<Array<{ route: string; error: string; count: number }>>`
       SELECT route, coalesce(properties->>'error', 'Error') AS error, count(*)::int AS count
       FROM "UsageEvent" WHERE name = 'client_error' AND "createdAt" >= ${since} GROUP BY 1, 2 ORDER BY 3 DESC LIMIT 15`,
-    prisma.$queryRaw<Array<{ visits: number; signedIn: number; pages: number | null; single: number }>>`
+    reporting.$queryRaw<Array<{ visits: number; signedIn: number; pages: number | null; single: number }>>`
       SELECT count(*)::int AS visits, (count(*) FILTER (WHERE member))::int AS "signedIn",
         avg(pages)::float AS pages, (count(*) FILTER (WHERE pages = 1))::int AS single
       FROM (SELECT "visitId", count(*) AS pages, bool_or("userId" IS NOT NULL) AS member FROM "UsageEvent"
@@ -175,15 +197,17 @@ export async function behaviorReport({ since }: AdminRange) {
   return { routes, referrers, devices, browsers, countries, campaigns, providers, outbound, vitals, errors, visits: visits[0] }
 }
 
-export async function searchReport({ since }: AdminRange) {
-  const queries = (having: Prisma.Sql) => prisma.$queryRaw<Array<{ query: string; searches: number; visits: number; results: number }>>`
+export const searchReport = sharedReport(loadSearchReport)
+
+async function loadSearchReport({ since }: AdminRange) {
+  const queries = (having: Prisma.Sql) => reporting.$queryRaw<Array<{ query: string; searches: number; visits: number; results: number }>>`
     SELECT properties->>'query' AS query, count(*)::int AS searches, count(DISTINCT "visitId")::int AS visits, max(value)::int AS results
     FROM "UsageEvent" WHERE name = 'search' AND "createdAt" >= ${since}
     GROUP BY 1 ${having} ORDER BY visits DESC, searches DESC, query LIMIT 50`
   const [top, empty, totals] = await Promise.all([
     queries(Prisma.empty),
     queries(Prisma.sql`HAVING max(value) = 0`),
-    prisma.$queryRaw<Array<{ searches: number; empty: number; visits: number; clicked: number }>>`
+    reporting.$queryRaw<Array<{ searches: number; empty: number; visits: number; clicked: number }>>`
       WITH searched AS (SELECT "visitId", min("createdAt") AS at, count(*) AS n, count(*) FILTER (WHERE value = 0) AS empty
         FROM "UsageEvent" WHERE name = 'search' AND "createdAt" >= ${since} GROUP BY "visitId")
       SELECT coalesce(sum(n), 0)::int AS searches, coalesce(sum(empty), 0)::int AS empty, count(*)::int AS visits,
@@ -193,32 +217,86 @@ export async function searchReport({ since }: AdminRange) {
   return { top, empty, totals: totals[0] }
 }
 
-export async function tasteReport({ since }: AdminRange) {
-  const [genres, scores, decades, languages, dna, feedback, personalities, loved] = await Promise.all([
-    prisma.$queryRaw<Array<{ genreId: number; ratings: number; members: number; score: number }>>`
-      SELECT g AS "genreId", count(*)::int AS ratings, count(DISTINCT "userId")::int AS members, avg(score)::float AS score
-      FROM "MovieRating", unnest("genreIds") g WHERE "createdAt" >= ${since} GROUP BY g ORDER BY ratings DESC`,
-    prisma.$queryRaw<Array<{ bucket: number; count: number }>>`
-      SELECT least(9, greatest(0, (score - 1) / 10))::int AS bucket, count(*)::int AS count
-      FROM "MovieRating" WHERE "createdAt" >= ${since} GROUP BY 1 ORDER BY 1`,
-    prisma.$queryRaw<Count[]>`SELECT left("releaseDate", 3) || '0s' AS label, count(*)::int AS count FROM "MovieRating"
-      WHERE "releaseDate" ~ '^[0-9]{4}' AND "createdAt" >= ${since} GROUP BY 1 ORDER BY 1 DESC LIMIT 12`,
-    prisma.$queryRaw<Count[]>`SELECT "originalLanguage" AS label, count(*)::int AS count FROM "MovieRating"
-      WHERE "originalLanguage" IS NOT NULL AND "createdAt" >= ${since} GROUP BY 1 ORDER BY 2 DESC LIMIT 10`,
-    prisma.tasteProfile.aggregate({
+export const tasteReport = sharedReport(loadTaste)
+
+async function loadTaste({ since, previousSince }: AdminRange) {
+  const [genres, distributions, dna, feedback, personalities, films] = await Promise.all([
+    reporting.$queryRaw<Array<{
+      genreId: number; ratings: number; members: number; score: number; previous: number | null
+      memberMean: number; favorites: number; low: number; saves: number
+    }>>`
+      WITH members AS (
+        SELECT g, "userId", "createdAt" >= ${since} AS recent,
+          count(*) AS n, sum(score) AS total, avg(score) AS mean,
+          count(*) FILTER (WHERE score >= 80) AS favorites, count(*) FILTER (WHERE score <= 40) AS low
+        FROM "MovieRating", unnest("genreIds") g WHERE "createdAt" >= ${previousSince}
+        GROUP BY 1, 2, 3
+      ), saves AS (
+        SELECT g, count(*)::int AS saves FROM "WatchlistItem", unnest("genreIds") g
+        WHERE "addedAt" >= ${since} GROUP BY g
+      )
+      SELECT g AS "genreId", sum(n) FILTER (WHERE recent)::int AS ratings,
+        count(*) FILTER (WHERE recent)::int AS members,
+        (sum(total) FILTER (WHERE recent) / sum(n) FILTER (WHERE recent))::float AS score,
+        avg(mean) FILTER (WHERE recent)::float AS "memberMean",
+        CASE WHEN count(*) FILTER (WHERE NOT recent) >= 5
+          THEN avg(mean) FILTER (WHERE NOT recent)::float END AS previous,
+        sum(favorites) FILTER (WHERE recent)::int AS favorites, sum(low) FILTER (WHERE recent)::int AS low,
+        coalesce(max(saves), 0) AS saves
+      FROM members LEFT JOIN saves USING (g) GROUP BY g
+      HAVING bool_or(recent) ORDER BY ratings DESC, g`,
+    reporting.$queryRaw<Array<{ bucket: number | null; decade: string | null; language: string | null; duration: string | null; count: number; dimensions: Array<number | null>; samples: number[]; summary: boolean }>>`
+      WITH ratings AS (
+        SELECT least(9, greatest(0, (score - 1) / 10))::int AS bucket,
+          CASE WHEN "releaseDate" ~ '^[0-9]{4}' THEN left("releaseDate", 3) || '0s' END AS decade,
+          "originalLanguage" AS language,
+          CASE WHEN runtime <= 0 OR runtime IS NULL THEN NULL WHEN runtime < 90 THEN 'Under 90 min'
+            WHEN runtime < 120 THEN '90–119 min' WHEN runtime < 150 THEN '120–149 min' ELSE '150+ min' END AS duration,
+          storytelling, characters, entertainment, emotion, complexity, suspense
+        FROM "MovieRating" WHERE "createdAt" >= ${since}
+      )
+      SELECT bucket, decade, language, duration, count(*)::int AS count,
+        grouping(bucket, decade, language, duration) = 15 AS summary,
+        ARRAY[avg(storytelling)::float, avg(characters)::float, avg(entertainment)::float, avg(emotion)::float, avg(complexity)::float, avg(suspense)::float] AS dimensions,
+        ARRAY[count(storytelling)::int, count(characters)::int, count(entertainment)::int, count(emotion)::int, count(complexity)::int, count(suspense)::int] AS samples
+      FROM ratings GROUP BY GROUPING SETS ((1), (2), (3), (4), ())`,
+    reporting.tasteProfile.aggregate({
       where: { ratingCount: { gt: 0 } }, _count: true,
       _avg: {
         suspenseScore: true, emotionalImpactScore: true, complexityScore: true, humorScore: true,
         realismScore: true, actionScore: true, darknessScore: true,
       },
     }),
-    prisma.recommendationFeedback.groupBy({ by: ['feedback'], where: { createdAt: { gte: since } }, _count: true }),
-    prisma.userPersonality.groupBy({ by: ['primaryType'], _count: true, orderBy: { _count: { primaryType: 'desc' } }, take: 12 }),
-    prisma.$queryRaw<Array<{ tmdbId: number; title: string; ratings: number; score: number }>>`
-      SELECT "tmdbId", max(title) AS title, count(*)::int AS ratings, avg(score)::float AS score FROM "MovieRating"
-      WHERE "createdAt" >= ${since} GROUP BY 1 HAVING count(*) >= 3 ORDER BY score DESC, ratings DESC LIMIT 20`,
+    reporting.recommendationFeedback.groupBy({ by: ['feedback'], where: { createdAt: { gte: since } }, _count: true }),
+    reporting.userPersonality.groupBy({ by: ['primaryType'], _count: true, orderBy: { _count: { primaryType: 'desc' } }, take: 12 }),
+    reporting.$queryRaw<Array<{ tmdbId: number; title: string; ratings: number; score: number; spread: number; category: string }>>`
+      WITH films AS (
+        SELECT "tmdbId", max(title) AS title, count(*)::int AS ratings, avg(score)::float AS score,
+          stddev_pop(score)::float AS spread FROM "MovieRating" WHERE "createdAt" >= ${since}
+        GROUP BY 1 HAVING count(*) >= 3
+      )
+      (SELECT *, 'loved' AS category FROM films ORDER BY score DESC, ratings DESC, 1 LIMIT 20)
+      UNION ALL
+      (SELECT *, 'divided' AS category FROM films WHERE ratings >= 10 ORDER BY spread DESC, ratings DESC, 1 LIMIT 12)`,
   ])
-  return { genres, scores, decades, languages, dna, feedback, personalities, loved }
+  const loved = films.filter(row => row.category === 'loved')
+  const divided = films.filter(row => row.category === 'divided')
+  const scores = distributions.flatMap(({ bucket, count }) => bucket === null ? [] : [{ bucket, count }])
+    .sort((a, b) => a.bucket - b.bucket)
+  const group = (key: 'decade' | 'language' | 'duration') => distributions.flatMap(row => {
+    const label = row[key]
+    return label ? [{ label, count: row.count }] : []
+  }).sort((a, b) => b.count - a.count || a.label.localeCompare(b.label))
+  const decades = group('decade').sort((a, b) => b.label.localeCompare(a.label)).slice(0, 12)
+  const languages = group('language').slice(0, 10)
+  const durations = group('duration')
+  const totals = distributions.find(row => row.summary)
+  const aspects = ['Storytelling', 'Characters', 'Entertainment', 'Emotion', 'Complexity', 'Suspense']
+    .flatMap((label, index) => {
+      const score = totals?.dimensions[index]
+      return totals && score != null ? [{ label, score, count: totals.samples[index] }] : []
+    })
+  return { genres, scores, decades, languages, aspects, durations, dna, feedback, personalities, loved, divided }
 }
 
 export async function marketReport(media: 'movie' | 'tv', { days }: AdminRange) {

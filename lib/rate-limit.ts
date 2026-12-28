@@ -54,6 +54,9 @@ export async function consumeRateLimit(
         WHEN "RateLimitBucket"."windowStart" <= ${staleBefore} THEN ${expiresAt}
         ELSE "RateLimitBucket"."expiresAt"
       END
+    -- Once blocked, skip further row versions and index churn until the window resets.
+    WHERE "RateLimitBucket"."count" <= ${policy.limit}
+      OR "RateLimitBucket"."windowStart" <= ${staleBefore}
     RETURNING "count", "windowStart"
   `
 

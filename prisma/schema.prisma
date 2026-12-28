@@ -11,6 +11,9 @@ model User {
   id                  String   @id @default(cuid())
   email               String   @unique
   password            String
+  sessionVersion      Int @default(0)
+  resetDigest         String? @unique
+  resetExpiresAt      DateTime?
   username            String   @unique
   onboardingCompleted Boolean  @default(false)
   isAdmin             Boolean  @default(false)
@@ -123,6 +126,7 @@ model User {
 
   @@index([email])
   @@index([username])
+  @@index([createdAt])
 }
 
 model AvatarImage {
@@ -428,6 +432,7 @@ model UserFollow {
   @@index([followingId])
   @@index([followerId, createdAt(sort: Desc), id(sort: Desc)])
   @@index([followingId, createdAt(sort: Desc), id(sort: Desc)])
+  @@index([createdAt])
 }
 
 model TasteCompatibility {
@@ -504,6 +509,8 @@ model WatchlistItem {
   @@index([userId, status])
   @@index([userId, addedAt(sort: Desc)])
   @@index([userId, watchedAt(sort: Desc)])
+  @@index([addedAt])
+  @@index([tmdbId])
 }
 
 // A server-validated import preview and its eventual commit summary. The
@@ -632,6 +639,7 @@ model Collection {
   @@index([isPublic, createdAt(sort: Desc)])
   @@index([isPublic, updatedAt(sort: Desc)])
   @@index([userId, updatedAt(sort: Desc)])
+  @@index([createdAt])
 }
 
 // ─── Phase 7: Collection Community ───────────────────────────────────────────
@@ -762,6 +770,7 @@ model MovieRating {
   @@index([tmdbId])
   @@index([userId, score(sort: Desc), createdAt(sort: Desc), id(sort: Desc)])
   @@index([userId, createdAt(sort: Desc), id(sort: Desc)])
+  @@index([createdAt])
 }
 
 // Shared, database-backed request budgets work across serverless instances.
@@ -842,6 +851,7 @@ model Review {
   @@unique([userId, tmdbId])
   @@index([tmdbId, createdAt(sort: Desc)])
   @@index([userId])
+  @@index([createdAt])
 }
 
 model ReviewVote {
@@ -1002,6 +1012,7 @@ model RecommendationFeedback {
 
   @@index([userId])
   @@index([userId, createdAt(sort: Desc)])
+  @@index([createdAt])
 }
 
 // ─── Social: Notifications ────────────────────────────────────────────────────
@@ -1098,6 +1109,7 @@ model MovieNightRoomParticipant {
   @@unique([roomId, userId])
   @@index([roomId, joinedAt])
   @@index([userId])
+  @@index([joinedAt])
 }
 
 model MovieNightRoomCandidate {

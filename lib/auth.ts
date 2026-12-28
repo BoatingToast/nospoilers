@@ -3,7 +3,7 @@ import CredentialsProvider from 'next-auth/providers/credentials'
 import bcrypt from 'bcryptjs'
 import { prisma } from './db'
 import { consumeRateLimit } from './rate-limit'
-import { hasAdminAccess, isAdminEmail } from './admin-access'
+import { hasAdminAccess } from './admin-access'
 import { AUTH_SECRET } from './auth-secret'
 import { getClientIdentifier } from './rate-limit-key'
 
@@ -38,14 +38,14 @@ export const authOptions: NextAuthOptions = {
 
           const user = await prisma.user.findUnique({
             where: { email },
-            select: { id: true, email: true, username: true, password: true, avatarUrl: true, onboardingCompleted: true, isAdmin: true },
+            select: { id: true, email: true, username: true, password: true, sessionVersion: true, avatarUrl: true, onboardingCompleted: true, isAdmin: true },
           })
           // Perform comparable password work for unknown accounts.
           const passwordMatch = await bcrypt.compare(password, user?.password ?? DUMMY_PASSWORD_HASH)
           if (!user || !passwordMatch) return null
 
           return {
-            id: user.id, email: user.email, name: user.username, image: user.avatarUrl,
+            id: user.id, sessionVersion: user.sessionVersion, email: user.email, name: user.username, image: user.avatarUrl,
             onboardingCompleted: user.onboardingCompleted, isAdmin: hasAdminAccess(user),
           }
         } catch (error) {
@@ -64,27 +64,23 @@ export const authOptions: NextAuthOptions = {
     error:  '/login',
   },
   callbacks: {
-    async jwt({ token, user, trigger }) {
+    async jwt({ token, user }) {
       if (user) {
         token.id = user.id
+        token.sessionVersion = user.sessionVersion
         token.onboardingCompleted = user.onboardingCompleted ?? false
         token.image = user.image ?? null
         token.isAdmin = user.isAdmin === true
-      } else if (trigger === 'update' || isAdminEmail(token.email)) {
-        // A client session update is a request to refresh server-owned claims.
-        // The current database grant is authoritative for the administrator.
-        try {
-          const dbUser = await prisma.user.findUnique({
-            where: { id: token.id },
-            select: { onboardingCompleted: true, avatarUrl: true, email: true, isAdmin: true },
-          })
-          token.onboardingCompleted = dbUser?.onboardingCompleted ?? false
-          token.image = dbUser?.avatarUrl ?? null
-          token.isAdmin = hasAdminAccess(dbUser)
-        } catch (error) {
-          token.isAdmin = false
-          console.error('[auth-session] claim refresh unavailable', error instanceof Error ? error.name : 'Unknown error')
-        }
+      } else {
+        // Check revocation on every session read, including client claim refreshes.
+        const dbUser = await prisma.user.findUnique({
+          where: { id: token.id },
+          select: { sessionVersion: true, onboardingCompleted: true, avatarUrl: true, email: true, isAdmin: true },
+        })
+        if (!dbUser || dbUser.sessionVersion !== (token.sessionVersion ?? 0)) throw new Error('Session expired')
+        token.onboardingCompleted = dbUser.onboardingCompleted
+        token.image = dbUser.avatarUrl
+        token.isAdmin = hasAdminAccess(dbUser)
       }
       return token
     },

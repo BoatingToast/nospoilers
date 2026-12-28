@@ -23,6 +23,38 @@ export default async function TastePage({ searchParams }: { searchParams: AdminS
     <>
       <AdminHeader title="Taste." range={range} description="What members like, from the ratings they gave in this period. Movie DNA and personalities describe all members to date." />
       <div className="space-y-6">
+        <Panel title="Genre trends" description="Each member contributes one average per genre. Change compares the preceding period of equal length when both have at least five members. Today is still in progress.">
+          <DataTable caption="Genre trends" rows={report.genres.filter(row => row.members >= 5)} rowKey={row => row.genreId}
+            empty="A genre needs ratings from five members to show trends." columns={[
+              { label: 'Genre', render: row => PRO_GENRE_NAMES[row.genreId] ?? `Genre ${row.genreId}` },
+              { label: 'Member avg', align: 'right', render: row => decimal(row.memberMean) },
+              { label: 'Change (pts)', align: 'right', render: row => row.previous === null ? '—' :
+                new Intl.NumberFormat('en', { signDisplay: 'exceptZero', maximumFractionDigits: 1 }).format(row.memberMean - row.previous) },
+              { label: 'Saves', align: 'right', render: row => number(row.saves) },
+              { label: 'Scored 80+', align: 'right', render: row => decimal(100 * row.favorites / row.ratings) + '%' },
+              { label: 'Scored 40 or less', align: 'right', render: row => decimal(100 * row.low / row.ratings) + '%' },
+            ]} />
+        </Panel>
+        <div className="grid gap-6 xl:grid-cols-2">
+          <Panel title="Most divisive films" description="Largest standard deviation in scores out of 100. Includes films with at least ten ratings.">
+            <DataTable caption="Most divisive films" rows={report.divided} rowKey={row => row.tmdbId} empty="No film has ten ratings in this period yet." columns={[
+              { label: 'Film', render: row => <TitleLink id={row.tmdbId} title={row.title} /> },
+              { label: 'Spread', align: 'right', render: row => decimal(row.spread) },
+              { label: 'Avg score', align: 'right', render: row => decimal(row.score) },
+              { label: 'Ratings', align: 'right', render: row => number(row.ratings) },
+            ]} />
+          </Panel>
+          <Panel title="What members rated" description="Optional scores out of ten. Each average includes only ratings that scored that aspect.">
+            <DataTable caption="Rating details" rows={report.aspects} rowKey={row => row.label} empty="No detailed ratings in this period." columns={[
+              { label: 'Aspect', render: row => row.label },
+              { label: 'Avg score', align: 'right', render: row => decimal(row.score) },
+              { label: 'Responses', align: 'right', render: row => number(row.count) },
+            ]} />
+          </Panel>
+          <Panel title="Running time" description="Ratings by film length, where known.">
+            <Distribution empty={none} rows={report.durations} />
+          </Panel>
+        </div>
         <div className="grid gap-6 xl:grid-cols-2">
           <Panel title="Genres" description="A film counts once for each of its genres.">
             <DataTable caption="Genres" rows={report.genres} rowKey={row => row.genreId} empty={none} columns={[

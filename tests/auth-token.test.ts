@@ -3,7 +3,7 @@ import test from 'node:test'
 import { encode } from 'next-auth/jwt'
 import type { NextRequest } from 'next/server'
 // @ts-expect-error explicit TypeScript extension is intentional for node:test
-import { getToken } from '../lib/get-auth-token.ts'
+import { readSessionToken as getToken } from '../lib/session-cookie.ts'
 
 const secret = 'test-secret-for-auth-cookie-detection'
 process.env.NEXTAUTH_SECRET = secret
