@@ -11,7 +11,7 @@ export const metadata = publicPageMetadata({
 })
 
 const SECTIONS: Array<{ title: string; body: React.ReactNode }> = [
-  { title: 'Your account', body: 'We store what you give us: your email, username, a hashed password, profile, preferences, ratings, watchlist, reviews, messages, and similar activity. It runs the features you use and your recommendations. We also study it in aggregate to understand what people enjoy.' },
+  { title: 'Your account', body: 'We store what you give us: your email, username, a hashed password, profile, preferences, ratings, watchlist, reviews, blog drafts and published posts, messages, and similar activity. It runs the features you use and your recommendations. We also study it in aggregate to understand what people enjoy.' },
   { title: 'Usage analytics', body: (
     <>
       <p>To learn which films and features matter, we record:</p>

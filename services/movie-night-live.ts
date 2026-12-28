@@ -1,4 +1,6 @@
 import { createHash, randomBytes } from 'crypto'
+import type { Prisma } from '@prisma/client'
+import { getMovieVideos } from './tmdb'
 import { prisma } from '@/lib/db'
 import { decideMovieNightOutcome } from '@/lib/movie-night-outcome'
 import type { MovieNightMood } from '@/lib/movie-night-ranking'
@@ -310,7 +312,7 @@ export async function startLiveMovieNightRoom(codeInput: string, token: string) 
       await tx.movieNightRoomCandidate.deleteMany({ where: { roomId } })
       await tx.movieNightRoomCandidate.createMany({ data: ballot.map(candidate => ({ ...candidate, roomId })) })
     }
-    await tx.movieNightRoom.update({ where: { id: roomId }, data: { status: 'voting' } })
+    await tx.movieNightRoom.update({ where: { id: roomId }, data: { status: 'voting', preview: {} } })
   })
 }
 
@@ -333,9 +335,9 @@ export async function getLiveMovieNightRoom(codeInput: string, token?: string | 
   if (!room) return null
 
   let status = room.status as MovieNightLiveState['status']
-  if (room.expiresAt <= new Date() && (status === 'lobby' || status === 'voting')) {
+  if (room.expiresAt <= new Date() && (status === 'lobby' || status === 'voting' || status === 'runoff')) {
     status = 'closed'
-    await prisma.movieNightRoom.update({ where: { id: room.id }, data: { status } }).catch(() => undefined)
+    await prisma.movieNightRoom.updateMany({ where: { id: room.id, status: room.status }, data: { status } }).catch(() => undefined)
   }
 
   const tokenHash = token ? hashToken(token) : null
@@ -381,6 +383,11 @@ export async function getLiveMovieNightRoom(codeInput: string, token?: string | 
     status,
     expiresAt: room.expiresAt.toISOString(),
     participantId: currentParticipant?.id ?? null,
+    finalists: currentParticipant ? room.finalists : [],
+    picked: Boolean(currentParticipant?.finalPick),
+    pickCount: room.participants.filter(p => p.finalPick).length,
+    preview: currentParticipant && status === 'lobby' && 'directorId' in Object(room.preview)
+      ? room.preview as unknown as MovieNightLiveState['preview'] : null,
     participantCount: room.participants.length,
     candidates,
     participants: room.participants.map(participant => ({
@@ -396,8 +403,8 @@ export async function getLiveMovieNightRoom(codeInput: string, token?: string | 
   }
 }
 
-async function updateRoomOutcome(roomId: string) {
-  const room = await prisma.movieNightRoom.findUnique({
+async function updateRoomOutcome(tx: Prisma.TransactionClient, roomId: string) {
+  const room = await tx.movieNightRoom.findUnique({
     where: { id: roomId },
     include: {
       participants: { select: { id: true } },
@@ -413,9 +420,10 @@ async function updateRoomOutcome(roomId: string) {
   const outcome = decideMovieNightOutcome(room.candidates, room.participants.length)
   if (!outcome) return
 
-  await prisma.movieNightRoom.update({
+  await tx.movieNightRoom.update({
     where: { id: room.id },
     data: {
+      finalists: outcome.status === 'runoff' ? outcome.finalists : [],
       status: outcome.status,
       matchedCandidateId: outcome.matchedCandidateId,
     },
@@ -447,13 +455,75 @@ export async function castLiveMovieNightVote(
   })
   if (!candidate) roomError('Movie is not in this room', 400)
 
-  await prisma.movieNightVote.upsert({
-    where: {
-      participantId_candidateId: { participantId: participant.id, candidateId: candidate.id },
-    },
-    create: { participantId: participant.id, candidateId: candidate.id, value },
-    update: { value },
-  })
+  await prisma.$transaction(async tx => {
+    await lockRoom(tx, participant.room.id, 'voting')
+    await tx.movieNightVote.upsert({
+      where: {
+        participantId_candidateId: { participantId: participant.id, candidateId: candidate.id },
+      },
+      create: { participantId: participant.id, candidateId: candidate.id, value },
+      update: { value },
+    })
 
-  await updateRoomOutcome(participant.room.id)
+    await updateRoomOutcome(tx, participant.room.id)
+  })
+}
+
+// Serialize the write and decision so simultaneous last ballots cannot strand a room.
+async function lockRoom(tx: Prisma.TransactionClient, id: string, status: string) {
+  const result = await tx.movieNightRoom.updateMany({
+    where: { id, status, expiresAt: { gt: new Date() } },
+    data: { updatedAt: new Date() },
+  })
+  if (!result.count) roomError('This round has ended', 409)
+}
+
+export async function roomChoice(code: string, token: string, action: string, candidateId: string) {
+  const member = await prisma.movieNightRoomParticipant.findUnique({
+    where: { tokenHash: hashToken(token) }, include: { room: true },
+  })
+  if (!member || member.room.code !== code.trim().toUpperCase()) roomError('Join this room first', 401)
+  const { room, roomId } = member
+  if (room.expiresAt <= new Date()) roomError('Room expired', 409)
+  if (typeof candidateId !== 'string' || candidateId.length > 128) roomError('Invalid movie', 400)
+  if (action === 'pick') {
+    if (!room.finalists.includes(candidateId)) roomError('Choose a finalist', 400)
+    return prisma.$transaction(async tx => {
+      await lockRoom(tx, roomId, 'runoff')
+      const saved = await tx.movieNightRoomParticipant.updateMany({
+        where: { id: member.id, finalPick: null }, data: { finalPick: candidateId },
+      })
+      if (!saved.count) roomError('Your pick is already locked in', 409)
+      const voters = await tx.movieNightRoomParticipant.findMany({ where: { roomId }, select: { finalPick: true } })
+      if (voters.some(v => !v.finalPick)) return
+      const [first, second] = room.finalists
+      const winner = voters.filter(v => v.finalPick === second).length > voters.length / 2 ? second : first
+      await tx.movieNightRoom.update({
+        where: { id: roomId }, data: { status: 'matched', matchedCandidateId: winner },
+      })
+    })
+  }
+
+  if (room.status !== 'lobby') roomError('Previews end when voting starts', 409)
+  const preview = room.preview as Record<string, unknown>
+  if (!member.isHost && preview.directorId !== member.id)
+    roomError('Wait for your turn', 403)
+  const next = { directorId: member.id, candidateId: '', key: null as string | null, revision: Date.now() }
+  if (action === 'pass' && (!member.isHost || !preview.directorId || preview.directorId === member.id)) {
+    const people = await prisma.movieNightRoomParticipant.findMany({
+      where: { roomId }, orderBy: [{ isHost: 'desc' }, { joinedAt: 'asc' }], select: { id: true },
+    })
+    next.directorId = people[(people.findIndex(p => p.id === member.id) + 1) % people.length].id
+  } else if (action === 'preview') {
+    const candidate = await prisma.movieNightRoomCandidate.findFirst({ where: { id: candidateId, roomId } })
+    if (!candidate) roomError('Choose a movie in this room', 400)
+    next.candidateId = candidate.id
+    const videos = await getMovieVideos(candidate.tmdbId).catch(() => null)
+    next.key = videos?.results.find(v => v.site === 'YouTube' && v.official && v.type === 'Trailer' && /^[\w-]{11}$/.test(v.key))?.key ?? null
+  } else if (action !== 'stop' && action !== 'pass') roomError('Unknown room action', 400)
+  const changed = await prisma.movieNightRoom.updateMany({
+    where: { id: roomId, status: 'lobby', expiresAt: { gt: new Date() }, preview: { equals: room.preview as Prisma.InputJsonValue } },
+    data: { preview: next },
+  })
+  if (!changed.count) roomError('The room changed. Try again.', 409)
 }

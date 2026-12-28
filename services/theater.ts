@@ -19,6 +19,8 @@ type PremiereRow = Prisma.TheaterPremiereGetPayload<{ include: typeof premiereIn
 function serializePremiere(premiere: PremiereRow, userId: string, now: number): TheaterPremiere {
   return {
     id: premiere.id, title: premiere.title, description: premiere.description,
+    ownUploadId: premiere.ownerId === userId ? premiere.uploadId : undefined,
+    program: premiere.program, pitch: premiere.pitch, creatorUsername: premiere.owner.username,
     kind: premiere.kind as TheaterKind, startsAt: premiere.startsAt.toISOString(), endsAt: premiere.endsAt.toISOString(),
     durationSeconds: premiere.durationSeconds, capacity: premiere.capacity,
     promoted: premiere.promoted, adCopy: premiere.adCopy, status: theaterStatus(premiere, now),
@@ -51,7 +53,12 @@ export async function listPremieres(userId: string) {
     }),
     pendingRating(userId),
   ])
-  return { premieres: premieres.map(p => serializePremiere(p, userId, now)), pendingRatingId: pending?.premiereId ?? null }
+  const filmmakers = [...new Set(premieres.map(p => p.ownerId))]
+  const follows = filmmakers.length ? await prisma.userFollow.findMany({
+    where: { followerId: userId, followingId: { in: filmmakers } },
+    select: { following: { select: { username: true } } },
+  }) : []
+  return { serverNow: now, following: follows.map(f => f.following.username), premieres: premieres.map(p => serializePremiere(p, userId, now)), pendingRatingId: pending?.premiereId ?? null }
 }
 
 export async function createPremiere(userId: string, body: unknown) {
@@ -73,8 +80,17 @@ export async function readTheaterRoom(id: string, userId: string): Promise<Theat
   const mine = premiere.attendees.find(a => a.userId === userId)
   const isOwner = premiere.ownerId === userId
   const pending = await pendingRating(userId)
+  const follows = !isOwner && mine?.rating ? await prisma.userFollow.findMany({
+    where: { OR: [
+      { followerId: userId, followingId: premiere.ownerId },
+      { followerId: premiere.ownerId, followingId: userId },
+    ] },
+    select: { followerId: true },
+  }) : []
   const ratings = premiere.attendees.flatMap(a => a.rating === null ? [] : [a.rating])
   return {
+    followsOwner: follows.some(f => f.followerId === userId),
+    mutualFollow: follows.length === 2,
     premiere: serializePremiere(premiere, userId, now), serverNow: new Date(now).toISOString(), viewerId: userId,
     participants: premiere.attendees.map(a => ({
       userId: a.userId, name: a.user.displayName || a.user.username, seat: a.seat,
@@ -184,7 +200,7 @@ export async function theaterAction(id: string, userId: string, value: unknown) 
 export async function signedTheaterUpload(uploadId: string, userId: string) {
   const upload = await prisma.uploadedMovie.findFirst({ where: { id: uploadId, userId, status: 'ready' } })
   if (!upload) throw new TheaterError('Upload not found.', 404)
-  return signVideo(upload.storagePath, 600)
+  return { ...await signVideo(upload.storagePath, 600), captions: upload.captions, pending: Boolean(upload.captionJob) }
 }
 
 async function signVideo(path: string, expiresIn: number) {
@@ -204,5 +220,5 @@ export async function theaterStream(id: string, userId: string) {
     if (pending) throw new TheaterError('Rate your previous premiere before watching another.', 409)
   }
   const ttl = Math.max(60, Math.ceil((premiere.endsAt.getTime() - Date.now()) / 1000) + 120)
-  return signVideo(premiere.upload.storagePath, ttl)
+  return { ...await signVideo(premiere.upload.storagePath, ttl), captions: premiere.upload.captions }
 }

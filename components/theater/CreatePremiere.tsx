@@ -8,7 +8,8 @@ import EmptyState from '@/components/ui/EmptyState'
 import PageHeader from '@/components/ui/PageHeader'
 import { Skeleton } from '@/components/ui/Skeleton'
 import { ArrowRightIcon } from '@/components/icons'
-import { THEATER_CAPACITIES } from '@/lib/theater'
+import { SHORT_LIMIT, SHORT_PROGRAMS, THEATER_CAPACITIES } from '@/lib/theater'
+import CaptionEditor, { type UploadPreview } from './CaptionEditor'
 import { BackLink, durationLabel, fieldClass, labelClass, TheaterAccess, theaterRequest } from './TheaterShared'
 
 interface Upload { id: string; title: string; description: string | null; mimeType: string }
@@ -19,6 +20,8 @@ export default function CreatePremiere() {
   const [loadError, setLoadError] = useState('')
   const [error, setError] = useState('')
   const [uploadId, setUploadId] = useState('')
+  const [program, setProgram] = useState('')
+  const [pitch, setPitch] = useState('')
   const [title, setTitle] = useState('')
   const [kind, setKind] = useState('film')
   const [description, setDescription] = useState('')
@@ -28,6 +31,7 @@ export default function CreatePremiere() {
   const [promoted, setPromoted] = useState(false)
   const [adCopy, setAdCopy] = useState('')
   const [duration, setDuration] = useState<number | null>(null)
+  const [trackInfo, setTrackInfo] = useState<UploadPreview | null>(null)
   const [previewUrl, setPreviewUrl] = useState('')
   const [saving, setSaving] = useState(false)
   const [rightsConfirmed, setRightsConfirmed] = useState(false)
@@ -43,23 +47,24 @@ export default function CreatePremiere() {
 
   useEffect(() => {
     setDuration(null)
+    setTrackInfo(null)
     setPreviewUrl('')
     if (!uploadId) return
     const controller = new AbortController()
-    theaterRequest<{ url: string }>(`/api/theater/uploads/${uploadId}`, undefined, controller.signal)
-      .then(data => { setError(''); setPreviewUrl(data.url) })
+    theaterRequest<UploadPreview>(`/api/theater/uploads/${uploadId}`, undefined, controller.signal)
+      .then(data => { if (!controller.signal.aborted) { setError(''); setPreviewUrl(data.url); setTrackInfo(data) } })
       .catch(error => { if (!controller.signal.aborted) setError(error.message) })
     return () => controller.abort()
   }, [uploadId])
 
   async function submit(event: FormEvent) {
     event.preventDefault()
-    if (!duration || !rightsConfirmed || saving) return
+    if (!duration || !rightsConfirmed || saving || (kind === 'film' && program && duration > SHORT_LIMIT)) return
     setSaving(true)
     setError('')
     try {
       const result = await theaterRequest<{ id: string }>('/api/theater', {
-        uploadId, title, description, kind, startsAt: new Date(startsAt).toISOString(), durationSeconds: duration,
+        uploadId, title, description, kind, program: kind === 'film' ? program : '', pitch, startsAt: new Date(startsAt).toISOString(), durationSeconds: duration,
         capacity, promoted, adCopy,
       })
       router.push(`/theater/${result.id}`)
@@ -101,6 +106,8 @@ export default function CreatePremiere() {
               <label className={labelClass}>
                 Your uploaded video
                 <select required className={fieldClass} value={uploadId} onChange={event => {
+                  setDuration(null)
+                  setTrackInfo(null)
                   setUploadId(event.target.value)
                   const movie = uploads.find(u => u.id === event.target.value)
                   if (movie) { setTitle(movie.title); setDescription(movie.description ?? '') }
@@ -121,6 +128,7 @@ export default function CreatePremiere() {
                 </div>
               )}
 
+              {uploadId && trackInfo && <CaptionEditor key={uploadId} id={uploadId} initial={trackInfo} />}
               <fieldset>
                 <legend className="mb-2 text-sm font-semibold text-ns-text">What are you premiering?</legend>
                 <div className="grid gap-2 sm:grid-cols-2">
@@ -144,6 +152,22 @@ export default function CreatePremiere() {
                 Spoiler-free introduction
                 <textarea rows={3} maxLength={1000} value={description} onChange={e => setDescription(e.target.value)} className={fieldClass} placeholder="Set the mood. Save the surprises for the screen." />
               </label>
+              {kind === 'film' && (
+                <div className="space-y-4">
+                  <label className={labelClass}>Shorts program
+                    <select className={fieldClass} value={program} onChange={e => setProgram(e.target.value)}>
+                      <option value="">Standalone screening</option>
+                      {SHORT_PROGRAMS.map(p => <option key={p}>{p}</option>)}
+                    </select>
+                  </label>
+                  {program && duration !== null && duration > SHORT_LIMIT && <p role="alert" className="text-sm text-ns-danger">This cut runs over 20 minutes. Choose a standalone screening or a shorter upload.</p>}
+                  <p className="text-sm leading-relaxed text-ns-muted">Finished films up to 20 minutes can join a themed lineup. Choose AI shorts for films made with generative AI. Leave a few minutes between screenings for ratings.</p>
+                  {program && <label className={labelClass}>One-line pitch
+                    <input className={fieldClass} maxLength={120} required value={pitch}
+                      placeholder="A warm, wordless comedy for a rainy Sunday" onChange={e => setPitch(e.target.value)} />
+                  </label>}
+                </div>
+              )}
               <Link href="/creator" className="inline-flex min-h-11 items-center gap-1.5 text-sm font-semibold text-ns-secondary-readable">
                 Upload another video <ArrowRightIcon size={14} />
               </Link>
@@ -194,7 +218,7 @@ export default function CreatePremiere() {
               I own this film or have permission to screen it for the NoSpoilers audience.
             </label>
             {error && <p role="alert" className="animate-fade-up rounded-xl bg-ns-danger/10 p-4 text-sm text-ns-danger motion-reduce:animate-none">{error}</p>}
-            <Button type="submit" size="lg" className="w-full" loading={saving} disabled={saving || !duration || !rightsConfirmed}>
+            <Button type="submit" size="lg" className="w-full" loading={saving} disabled={saving || !duration || !rightsConfirmed || Boolean(kind === 'film' && program && duration > SHORT_LIMIT)}>
               {saving ? 'Setting the stage…' : 'Schedule premiere'} {!saving && <ArrowRightIcon size={16} />}
             </Button>
           </div>

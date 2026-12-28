@@ -73,3 +73,11 @@ test('a Pass counts against a film, so shared Maybes beat a split vote', () => {
     matchedCandidateId: 'fine-for-all',
   })
 })
+
+test('a completed tie advances the two best-fitting choices in stable order', () => {
+  assert.deepEqual(decideMovieNightOutcome([
+    candidate('third', ['maybe', 'maybe'], 73, 0),
+    candidate('second', ['maybe', 'maybe'], 86, 2),
+    candidate('first', ['maybe', 'maybe'], 86, 1),
+  ], 2), { status: 'runoff', matchedCandidateId: null, finalists: ['first', 'second'] })
+})

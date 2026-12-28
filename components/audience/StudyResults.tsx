@@ -1,6 +1,7 @@
 'use client'
 
 import { useState } from 'react'
+import { MOMENT_LABELS, momentTime } from '@/lib/audience-engine'
 import Button from '@/components/ui/Button'
 import PageHeader from '@/components/ui/PageHeader'
 import type { StudyReport } from '@/lib/audience-types'
@@ -199,6 +200,24 @@ export default function StudyResults({ id, admin = false }: { id: string; admin?
               five responses per variant.
             </p>
           </Panel>
+          {data.variants.some(v => v.uploadId) && (
+            <Panel title="Moments that stood out" description="Each 10-second interval shows reactions shared by at least five reviewed viewers. Repeat taps count once per person and reaction.">
+              {data.variants.filter(v => v.uploadId).map(v => (
+                <section key={v.id} className="mt-5">
+                  <h3 className="mb-2 font-semibold text-ns-text">{v.label}</h3>
+                  {!v.timeline.length && <p className="text-sm text-ns-muted">No moments have reached the reporting threshold.</p>}
+                  {v.timeline.map(bin => (
+                    <div key={bin.second + bin.reaction} className="relative flex flex-wrap justify-between gap-2 border-b border-ns-border py-3 text-sm text-ns-text">
+                      <span className="tabular-nums">{momentTime(bin.second)} – {momentTime(bin.second + 10)}</span>
+                      <span>{MOMENT_LABELS[bin.reaction]}</span>
+                      <strong>{bin.viewers} viewers</strong>
+                      <span className="absolute bottom-0 left-0 h-0.5 bg-ns-secondary" style={{ width: (100 * bin.viewers / v.responses) + '%' }} />
+                    </div>
+                  ))}
+                </section>
+              ))}
+            </Panel>
+          )}
           <div className="grid gap-6 lg:grid-cols-[1.4fr_1fr]">
             <Panel
               title="Participation over time"

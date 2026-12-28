@@ -70,3 +70,35 @@ test('shared avatar data is limited to validated colors and supported shapes', (
   assert.equal(avatar.accessory, 'halo')
   assert.equal('unsafe' in avatar, false)
 })
+
+// @ts-expect-error Direct TypeScript import for node:test.
+import { shortsProgram, SHORT_PROGRAMS, type TheaterPremiere } from '../lib/theater.ts'
+
+test('only short completed films with a supported theme and pitch can be programmed', () => {
+  const entry = { ...input, program: SHORT_PROGRAMS[0], pitch: 'A wordless comedy.' }
+  assert.equal(parsePremiereInput(entry, now).program, entry.program)
+  for (const patch of [{ kind: 'trailer' }, { durationSeconds: 1201 }, { program: 'invalid' }, { pitch: '' }])
+    assert.throws(() => parsePremiereInput({ ...entry, ...patch }, now))
+})
+
+test('a shorts lineup respects capacity, time, mood, rating breaks and order', () => {
+  const show = (title: string, minute: number, props: Partial<TheaterPremiere> = {}) => ({
+    ...parsePremiereInput({ ...input, title, program: SHORT_PROGRAMS[0], pitch: 'Warm', startsAt: new Date(now + minute * 60000).toISOString() }, now),
+    id: title, startsAt: new Date(now + minute * 60000).toISOString(), endsAt: new Date(now + (minute + 3) * 60000).toISOString(),
+    status: 'upcoming', reservedSeats: 0, creatorUsername: 'creator', creatorName: 'Creator', isOwner: false, ...props,
+  } as TheaterPremiere)
+  const shows = [show('End', 12), show('Sold', 5, { reservedSeats: 24 }), show('Start', 2),
+    show('Middle', 7), show('Overlap', 4), show('Different', 8, { program: SHORT_PROGRAMS[1] })]
+  assert.deepEqual(shortsProgram(shows, '', now).map(s => s.title), ['Start', 'Middle', 'End'])
+  assert.deepEqual(shortsProgram(shows, SHORT_PROGRAMS[1], now).map(s => s.title), ['Different'])
+})
+
+test('an earlier unsuited middle screening does not hide a full triple bill', () => {
+  const shows = [2, 6, 24, 46].map((minute, i) => ({
+    id: String(i), title: 'Film ' + i, program: SHORT_PROGRAMS[0], status: 'upcoming',
+    startsAt: new Date(now + minute * 60000).toISOString(),
+    endsAt: new Date(now + (minute + (minute === 6 ? 19 : 3)) * 60000).toISOString(),
+    reservedSeats: 0, capacity: 24,
+  } as TheaterPremiere))
+  assert.deepEqual(shortsProgram(shows, '', now).map(p => p.id), ['0', '2', '3'])
+})

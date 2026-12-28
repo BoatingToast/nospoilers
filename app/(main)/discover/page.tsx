@@ -8,6 +8,7 @@ import {
   getHiddenGems,
   getMoviesByGenre,
 } from '@/services/tmdb'
+import FamilyNight from '@/components/discover/FamilyNight'
 import DiscoverSection from '@/components/discover/DiscoverSection'
 import DiscoverFeatured, { type FeaturedFilm } from '@/components/discover/DiscoverFeatured'
 import Button from '@/components/ui/Button'
@@ -130,12 +131,15 @@ export default async function DiscoverPage() {
       />
 
       {sections.length === 0 ? (
-        <EmptyState
+        <>
+          <div className="mt-8"><FamilyNight /></div>
+          <EmptyState
           className="mt-10"
-          title="Movies could not load"
+          title="More movies could not load"
           description="We could not reach the movie catalog. Try again, or search for a specific title."
           action={<Button href="/discover">Try again</Button>}
-        />
+          />
+        </>
       ) : (
         <>
           <div className="mt-8 lg:mt-10">
@@ -143,6 +147,7 @@ export default async function DiscoverPage() {
           </div>
 
           <div className="mt-12 space-y-12 lg:mt-16 lg:space-y-16">
+            <FamilyNight />
             {rails.map(section => (
               <DiscoverSection key={section.title} {...section} />
             ))}

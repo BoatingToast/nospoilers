@@ -64,6 +64,32 @@ try {
   const viewer = await createActor('viewer', true)
   const author = await createActor('author')
   const other = await createActor('other')
+
+  const postId = randomUUID()
+  const story = {
+    title: 'The first cut', intro: 'How we shot at night', format: 'diary', cover: 'camera',
+    sections: [{ heading: 'Location', body: 'At the station.', spoiler: false, film: null }],
+  }
+  const editPost = (actor, action, revision, expected = 200, changes = {}) =>
+    actor.request('/api/blog', { method: 'POST', expected, body: {
+      id: postId, revision, action, story: { ...story, ...changes },
+    } })
+  await editPost({ request: publicRequest }, 'draft', 0, 401)
+  await editPost(author, 'draft', 0)
+  await editPost(other, 'publish', 1, 409)
+  await editPost(author, 'publish', 1)
+  await editPost(author, 'draft', 2, 200, { title: 'Unreleased revision' })
+  const saved = await db.blogPost.findUniqueOrThrow({ where: { id: postId } })
+  assert.equal(saved.publication.title, story.title)
+  assert.equal(saved.draft.title, 'Unreleased revision')
+  assert.equal(saved.searchText.includes('Unreleased'), false)
+  await editPost(author, 'publish', 2, 409)
+  await editPost(other, 'delete', 3, 409)
+  await editPost(author, 'unpublish', 3)
+  assert.equal((await db.blogPost.findUniqueOrThrow({ where: { id: postId } })).publication, null)
+  await editPost(author, 'delete', 4)
+  await editPost(author, 'draft', 4, 409)
+  console.log('PASS blog ownership, public snapshots, private edits and stale writes')
   await viewer.request('/api/notifications/count')
   const { data: updated } = await viewer.request('/api/auth/session', {
     method: 'POST', body: { csrfToken: viewer.csrfToken, data: { onboardingCompleted: true, isAdmin: true, avatarUrl: 'https://example.test/forged' } },

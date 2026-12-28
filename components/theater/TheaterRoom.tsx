@@ -1,6 +1,8 @@
 'use client'
 
+import FollowButton from '@/components/social/FollowButton'
 import dynamic from 'next/dynamic'
+import { useScreenCaptions } from './ScreenCaptions'
 import { useRouter } from 'next/navigation'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import Badge from '@/components/ui/Badge'
@@ -62,6 +64,7 @@ export default function TheaterRoom({ id, preview = false, autoEnter = false, ro
   const [showAudience, setShowAudience] = useState(false)
   const [flatView, setFlatView] = useState(false)
   const [videoElement, setVideoElement] = useState<HTMLVideoElement | null>(null)
+  const [captions, setCaptions] = useState<string | null>(null)
   const [streamUrl, setStreamUrl] = useState('')
   const [streamAttempt, setStreamAttempt] = useState(0)
   const [needsPlay, setNeedsPlay] = useState(false)
@@ -136,13 +139,17 @@ export default function TheaterRoom({ id, preview = false, autoEnter = false, ro
   const startsAt = premiere ? new Date(premiere.startsAt).getTime() : 0
   const endsAt = premiere ? new Date(premiere.endsAt).getTime() : 0
   const status = premiere?.status === 'cancelled' ? 'cancelled' : premiere && now ? now < startsAt ? 'upcoming' : now < endsAt ? 'live' : 'ended' : premiere?.status
+  const track = useScreenCaptions(videoElement, captions)
   const watchingAllowed = entered && status === 'live' && Boolean(premiere?.isOwner || room?.mySeat !== null) && !room?.pendingRatingId
 
   useEffect(() => {
+    setCaptions(null)
     if (!watchingAllowed || !id) { setStreamUrl(''); return }
     const controller = new AbortController()
     setStreamUrl('')
-    theaterRequest<{ url: string }>(`/api/theater/${id}/stream`, undefined, controller.signal).then(data => {
+    theaterRequest<{ url: string; captions: string | null }>(`/api/theater/${id}/stream`, undefined, controller.signal).then(data => {
+      if (controller.signal.aborted) return
+      setCaptions(data.captions)
       setStreamUrl(data.url); setError('')
     }).catch(error => { if (!controller.signal.aborted) setError(error.message) })
     return () => controller.abort()
@@ -262,7 +269,9 @@ export default function TheaterRoom({ id, preview = false, autoEnter = false, ro
               </Badge>
             </div>
             <h1 className="mt-4 break-words font-display text-5xl text-ns-text sm:text-6xl">{premiere.title}</h1>
+            {premiere.program && <p className="mt-3 text-sm font-semibold text-ns-secondary-readable">{premiere.program} · Short film</p>}
             <p className="mt-3 text-lg text-ns-muted">A premiere by {premiere.creatorName}</p>
+            {premiere.pitch && <p className="mt-3 break-words text-ns-text">{premiere.pitch}</p>}
 
             {status === 'upcoming' && (
               <section className="mt-7" aria-label="Time until the premiere">
@@ -302,6 +311,9 @@ export default function TheaterRoom({ id, preview = false, autoEnter = false, ro
                 <p className="rounded-xl bg-ns-surface p-5 text-base text-ns-text">
                   {status === 'cancelled' ? 'The creator cancelled this premiere.' : room?.myRating ? `Thank you for your ${room.myRating}-star rating.` : 'This premiere has ended.'}
                 </p>
+              )}
+              {status === 'ended' && !isOwner && premiere.creatorUsername && room?.myRating && (
+                <AfterScreening premiere={premiere} room={room} />
               )}
               {status === 'live' && !isOwner && <p className="mt-3 text-sm leading-relaxed text-ns-muted">The premiere is in progress. You’ll join at the current live moment.</p>}
             </div>
@@ -373,6 +385,7 @@ export default function TheaterRoom({ id, preview = false, autoEnter = false, ro
   return (
     <div ref={roomElement} className="fixed inset-0 isolate z-[80] overflow-hidden bg-black text-white">
       <TheaterScene capacity={premiere?.capacity ?? (roomNumber % 3 === 0 ? 96 : roomNumber % 2 === 0 ? 24 : 48)} participants={room?.participants} mySeat={room?.mySeat ?? (roomNumber % 2 === 0 ? 11 : 27)} ownerView={isOwner && ownerView} video={streamUrl ? videoElement : null} resetKey={resetKey} onUnavailable={() => setFlatView(true)} />
+      {streamUrl && track.overlay}
       {streamUrl && <video ref={attachVideo} src={streamUrl} crossOrigin="anonymous" playsInline preload="auto" className={flatView ? 'absolute inset-0 h-full w-full bg-black object-contain' : 'pointer-events-none absolute h-px w-px opacity-0'} aria-label="Premiere playback" onLoadedMetadata={() => syncVideo(true)} onPlaying={() => {
         setNeedsPlay(false)
         if (id) void theaterRequest(`/api/theater/${id}`, { action: 'heartbeat', playing: true }).then(() => refresh()).catch(() => {})
@@ -508,6 +521,7 @@ export default function TheaterRoom({ id, preview = false, autoEnter = false, ro
             {isOwner && <button className={`${hudControl} px-4 text-sm font-semibold`} aria-pressed={ownerView} onClick={() => setOwnerView(v => !v)}>{ownerView ? 'Try a seat' : '3D overview'}</button>}
             {streamUrl && (
               <>
+                {track.controls}
                 <button className={hudControl} onClick={() => setVolume(v => v > 0 ? 0 : 0.8)} aria-label={volume > 0 ? 'Mute audio' : 'Unmute audio'}>{volume > 0 ? <VolumeGlyph /> : <MuteGlyph />}</button>
                 <input type="range" min={0} max={1} step={0.05} value={volume} onChange={e => setVolume(Number(e.target.value))} aria-label="Volume" className="hidden w-16 accent-ns-secondary sm:block" />
                 <button className={`${hudControl} px-3 text-sm font-semibold`} aria-pressed={flatView} onClick={() => setFlatView(v => !v)}>{flatView ? '3D view' : 'Screen view'}</button>
@@ -518,6 +532,35 @@ export default function TheaterRoom({ id, preview = false, autoEnter = false, ro
         </div>
       </footer>
       {room?.ratingRequired && <TheaterRating id={id!} title={premiere!.title} onRated={async () => { await refresh(); setEntered(false) }} />}
+    </div>
+  )
+}
+
+function AfterScreening({ premiere, room }: { premiere: TheaterRoomData['premiere']; room: TheaterRoomData }) {
+  const [next, setNext] = useState<TheaterRoomData['premiere'] | null>(null)
+  useEffect(() => {
+    const controller = new AbortController()
+    theaterRequest<{ premieres: TheaterRoomData['premiere'][] }>('/api/theater', undefined, controller.signal)
+      .then(data => {
+        if (controller.signal.aborted) return
+        const upcoming = data.premieres.filter(p => p.id !== premiere.id && !p.isOwner &&
+          (p.status === 'upcoming' || p.status === 'live') && p.reservedSeats < p.capacity)
+        setNext(upcoming.find(p => p.creatorUsername === premiere.creatorUsername) ??
+          upcoming.find(p => premiere.program && p.program === premiere.program) ?? null)
+      })
+      .catch(() => { /* The follow action still works if the schedule is unavailable. */ })
+    return () => controller.abort()
+  }, [premiere.id, premiere.creatorUsername, premiere.program])
+  return (
+    <div className="mt-5 space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-ns-text">
+        <span className="break-words">More from {premiere.creatorName}</span>
+        <FollowButton username={premiere.creatorUsername} size="sm"
+          initialIsFollowing={Boolean(room.followsOwner)} initialIsFriend={Boolean(room.mutualFollow)} />
+      </div>
+      {next && <Button variant="outline" className="w-full" href={`/theater/${next.id}`}>
+        <span className="truncate">Next screening · {next.title}</span>
+      </Button>}
     </div>
   )
 }

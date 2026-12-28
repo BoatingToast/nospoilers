@@ -225,6 +225,37 @@ before using the feature. Text studies and analytics need no AI-provider key.
 See [`docs/audience-engine.md`](docs/audience-engine.md) for setup, administrator
 provisioning, measurement limits, and verification.
 
+### Film blog
+
+Apply the blog migration with `npm run db:deploy` and refresh the client with
+`npm run db:generate`. Open `/blog` to browse or filter by format. A signed-in
+member can choose a template at `/blog/write` and reopen drafts at `/blog/studio`.
+Drafts autosave after typing stops. Film links use the existing TMDb search.
+
+Review the preview before publishing. The title and introduction are public,
+including in social previews. A spoiler toggle hides the entire section until
+the reader expands it. These sections are present in the public HTML. Unpublish
+withdraws the public copy while retaining the draft. Deletion removes both.
+Publishing uses a revision check to protect edits made in another window.
+
+### Screening features
+
+Run `npm run db:generate` and `npm run db:deploy` before starting the updated server.
+The screening migration adds optional fields and empty defaults for old studies and rooms.
+
+- Discover includes a hand-picked family shelf. The content flags are editorial. Update the flags and parental review links together when adding a film.
+- In a Movie Night lobby, the host can pass trailer selection around the room. The official trailer stays hidden until each participant chooses to reveal it. Playback is local.
+- Video studies accept up to 30 optional marks with feedback. A creator sees a reaction only when five accepted viewers marked it in the same ten seconds of the same cut. Corrections restart review. Withdrawal removes the marks.
+- In Theater, creators can schedule finished shorts of up to 20 minutes. The lineup groups up to three scheduled screenings by theme over the next seven days, leaving 1–20 minutes for ratings and seat changes. The AI label is creator-declared.
+- In the premiere form, select a completed upload and expand English captions. A plain WebVTT track works without a provider. The room displays active captions or the last four completed lines at the current playhead. Caption access follows the private video stream’s seat and time checks.
+
+For optional English drafts, set the four server-side `MUX_` values in
+`.env.example` using a Mux Video read/write token and a signing key. Store the
+private key as base64-encoded PEM. The creator starts generation explicitly,
+checks the draft, edits it and saves or discards it. Keep the existing
+`/api/cron/cleanup-movie-uploads` job enabled to remove abandoned copies.
+Verify with an authorized test clip before enabling paid generation.
+
 ### NoSpoilers Theater
 
 Open `/theater` to spawn in the first-person multiplex lobby. Use arrow keys or

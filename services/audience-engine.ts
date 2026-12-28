@@ -14,7 +14,7 @@ import {
   MIN_COHORT_SIZE,
   parseEnrollment,
   parseEvent,
-  parseFeedback,
+  parseFeedback, readMoments, reactionTimeline,
   parseStudy,
   rateInterval,
   readFacets,
@@ -206,6 +206,7 @@ async function participantSession(id: string, userId: string) {
           expectation: p.expectation,
           note: p.note,
           reasons: p.reasons,
+          moments: readMoments(p.moments),
         }
       : null,
     interested: Boolean(p.interestedAt),
@@ -324,7 +325,7 @@ export async function submitFeedback(shareCode: string, userId: string, value: u
   return serial(async (tx) => {
     const p = await tx.audienceParticipant.findFirst({
       where: { userId, project: { shareCode } },
-      include: { project: { select: { status: true } } },
+      include: { project: { select: { status: true } }, variant: { select: { uploadId: true } } },
     })
     if (!p) throw new AudienceError('Join this study first.', 403)
     if (
@@ -335,6 +336,8 @@ export async function submitFeedback(shareCode: string, userId: string, value: u
       return { ok: true, duplicate: true }
     if (p.project.status !== 'active')
       throw new AudienceError('This study is no longer collecting feedback.', 409)
+    if (feedback.moments.length && (!p.variant.uploadId || !p.startedAt))
+      throw new AudienceError('Play the video before marking moments.')
     if (!p.exposedAt || Date.now() - p.exposedAt.getTime() < 8_000)
       throw new AudienceError(
         'Spend a little time with the preview before submitting feedback.',
@@ -458,7 +461,7 @@ type Cohort = {
 
 export async function studyReport(ownerId: string, id: string) {
   const project = await owned(prisma, id, ownerId)
-  const [variants, aggregates, cohorts, daily, quality, notes] = await Promise.all([
+  const [variants, aggregates, cohorts, daily, quality, notes, reactions] = await Promise.all([
     prisma.audienceVariant.findMany({
       where: { projectId: id },
       orderBy: { position: 'asc' },
@@ -493,6 +496,10 @@ export async function studyReport(ownerId: string, id: string) {
       take: 20,
       select: { note: true },
     }),
+    prisma.audienceParticipant.findMany({
+      where: { projectId: id, quality: 'accepted', feedbackAt: { not: null }, moments: { not: [] } },
+      select: { variantId: true, moments: true },
+    }),
   ])
   const rows = variants.map((v) => {
     const a = aggregates.find((row) => row.variantId === v.id)
@@ -507,6 +514,7 @@ export async function studyReport(ownerId: string, id: string) {
     return {
       ...v,
       ...counts,
+      timeline: reactionTimeline(reactions.filter(r => r.variantId === v.id).map(r => r.moments)),
       rating: counts.responses >= MIN_COHORT_SIZE ? (a?.rating ?? null) : null,
       intent: counts.responses >= MIN_COHORT_SIZE ? (a?.intent ?? null) : null,
       expectation: counts.responses >= MIN_COHORT_SIZE ? (a?.expectation ?? null) : null,

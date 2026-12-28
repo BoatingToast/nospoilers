@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import { deleteCaptionAsset, muxConfigured } from '@/services/mux-captions'
 import { prisma } from '@/lib/db'
 import { MOVIE_UPLOAD_BUCKET } from '@/lib/movie-uploads'
 import { ensureMovieUploadBucket } from '@/lib/supabase-storage'
@@ -26,6 +27,23 @@ export async function GET(request: Request) {
   // Claim rows before touching storage. Finalization can only transition an
   // uploading row to ready, so it cannot race a claimed deletion.
   const cutoff = new Date(now.getTime() - 24 * 60 * 60 * 1000)
+  // A creator may leave before reviewing the draft. Keep failed deletions
+  // retryable and never clear a newer job on the same upload.
+  if (muxConfigured()) {
+    const abandoned = await prisma.uploadedMovie.findMany({
+      where: { captionJob: { not: null }, updatedAt: { lt: cutoff } },
+      select: { id: true, captionJob: true }, take: 5, orderBy: { updatedAt: 'asc' },
+    })
+    for (const { id, captionJob } of abandoned) {
+      if (!captionJob) continue
+      try {
+        await deleteCaptionAsset(captionJob)
+        await prisma.uploadedMovie.updateMany({ where: { id, captionJob }, data: { captionJob: null } })
+      } catch {
+        console.error('[cleanup-movie-uploads] Caption cleanup will retry', id)
+      }
+    }
+  }
   const retryBefore = new Date(now.getTime() - 10 * 60 * 1000)
   const staleUploads = await prisma.$queryRaw<Array<{ id: string; storagePath: string }>>`
     UPDATE "UploadedMovie" SET status = 'deleting', "updatedAt" = ${now}

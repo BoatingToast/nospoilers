@@ -153,6 +153,53 @@ export function parseEvent(value: unknown) {
   return { eventKey, type: body.type as (typeof EVENT_TYPES)[number], progress }
 }
 
+export const MOMENT_LABELS = {
+  hooked: 'I’m hooked',
+  confused: 'I’m confused',
+  spoiler: 'That gave too much away',
+}
+export type Moment = { second: number; reaction: keyof typeof MOMENT_LABELS }
+
+export function readMoments(value: unknown): Moment[] {
+  if (value === undefined) return []
+  if (!Array.isArray(value) || value.length > 30)
+    throw new AudienceError('Mark up to 30 moments.')
+  const seen = new Set<string>()
+  return value.map((entry) => {
+    const { second, reaction } = record(entry)
+    if (typeof second !== 'number' || !Number.isInteger(second) || second < 0 || second >= 14400 ||
+        typeof reaction !== 'string' || !Object.hasOwn(MOMENT_LABELS, reaction))
+      throw new AudienceError('Invalid video reaction.')
+    const key = second + '-' + reaction
+    if (seen.has(key)) throw new AudienceError('This moment is already marked.')
+    seen.add(key)
+    return { second, reaction: reaction as Moment['reaction'] }
+  })
+}
+
+// Count a viewer once per reaction per interval, even on repeated playback.
+export function reactionTimeline(responses: unknown[]) {
+  const counts = new Map<string, Moment & { viewers: number }>()
+  for (const response of responses) {
+    const seen = new Set<string>()
+    for (const { second, reaction } of readMoments(response)) {
+      const start = Math.floor(second / 10) * 10
+      const key = start + '-' + reaction
+      if (seen.has(key)) continue
+      seen.add(key)
+      const bin = counts.get(key) ?? { second: start, reaction, viewers: 0 }
+      bin.viewers++
+      counts.set(key, bin)
+    }
+  }
+  return [...counts.values()].filter(bin => bin.viewers >= MIN_COHORT_SIZE)
+    .sort((a, b) => a.second - b.second || b.viewers - a.viewers)
+}
+
+export function momentTime(second: number) {
+  return Math.floor(second / 60) + ':' + String(second % 60).padStart(2, '0')
+}
+
 export function parseFeedback(value: unknown) {
   const body = record(value)
   const eventKey = textField(body, 'eventKey', 80, true)
@@ -178,6 +225,7 @@ export function parseFeedback(value: unknown) {
     intent: body.intent as number,
     expectation: body.expectation as number,
     reasons,
+    moments: readMoments(body.moments),
     note: textField(body, 'note', 600),
   }
 }
