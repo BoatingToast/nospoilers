@@ -644,7 +644,11 @@ export interface MovieNightLiveState {
   code:            string
   name:            string
   mood:            string
-  status:          'lobby' | 'voting' | 'matched' | 'no_match' | 'closed'
+  finalists: string[]
+  picked: boolean
+  pickCount: number
+  preview: { candidateId: string; directorId: string; key: string | null; revision: number } | null
+  status:          'lobby' | 'runoff' | 'voting' | 'matched' | 'no_match' | 'closed'
   expiresAt:       string
   participantId:   string | null
   participantCount: number

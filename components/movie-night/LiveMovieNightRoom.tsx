@@ -142,7 +142,7 @@ function MatchReveal({ room, onShare }: { room: MovieNightLiveState; onShare: ()
         <div className="min-w-0">
           <div className={styles.matchRise} style={stagger(0)}>
             <Badge variant="success" size="md">
-              {room.matchKind === 'unanimous' ? 'Everyone said watch' : 'Closest to agreement'}
+              {room.finalists?.length ? 'Won the final vote' : room.matchKind === 'unanimous' ? 'Everyone said watch' : 'Closest to agreement'}
             </Badge>
             <h1 className="mt-4 font-display text-5xl text-ns-text sm:text-6xl lg:text-7xl">It&apos;s a match.</h1>
             <p className="mt-3 text-lg text-ns-muted">{room.participantCount} voters found tonight&apos;s pick.</p>
@@ -573,6 +573,24 @@ export default function LiveMovieNightRoom({
     }
   }
 
+  async function choose(action: string, candidateId = '') {
+    if (!tokenRef.current || voting) return
+    setVoting(true)
+    try {
+      const response = await fetch(`/api/movie-night/rooms/${encodeURIComponent(code)}/choice`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-movie-night-token': tokenRef.current },
+        body: JSON.stringify({ action, candidateId }),
+      })
+      if (!response.ok) throw new Error((await response.json()).error ?? 'Try again.')
+      await refresh()
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not save your choice.')
+    } finally {
+      setVoting(false)
+    }
+  }
+
   async function startVoting() {
     if (!tokenRef.current || starting) return
     setStarting(true)
@@ -690,7 +708,27 @@ export default function LiveMovieNightRoom({
       )}
 
       <div key={stage} className={styles.stage}>
-        {stage === 'lobby' ? (
+        {stage === 'lobby' && <SharedPreview room={room} busy={voting} choose={choose} />}
+        {room.status === 'runoff' && joined ? (
+          <section className="mx-auto max-w-3xl py-8 text-center">
+            <h1 className="font-display text-4xl text-ns-text">One last choice</h1>
+            <p className="my-4 text-ns-muted">The top scores tied. Choose one film privately. An even split goes to the first seed, ranked by group fit and ballot order.</p>
+            <div className="grid grid-cols-2 gap-3 sm:gap-6">
+              {room.finalists.map((id, i) => {
+                const film = room.candidates.find(c => c.id === id)
+                if (!film) return null
+                return <button key={id} disabled={voting || room.picked} onClick={() => void choose('pick', id)}
+                  className="flex min-w-0 flex-col items-center gap-3 rounded-2xl border border-ns-border bg-ns-surface p-3 transition hover:border-ns-accent disabled:cursor-default sm:p-6">
+                  <span className="text-sm text-ns-muted">{i === 0 ? 'First seed' : 'Second seed'}</span>
+                  {film.posterPath && <Image width={185} height={278} src={tmdbImageUrl(film.posterPath, 'w185')} alt="" className="rounded-xl" />}
+                  <strong className="break-words text-lg text-ns-text">{film.title}</strong>
+                  <CandidateMeta candidate={film} />
+                </button>
+              })}
+            </div>
+            <p role="status" className="mt-5 text-ns-muted">{room.picked ? 'Your choice is locked in. ' : ''}{room.pickCount} of {room.participantCount} voted</p>
+          </section>
+        ) : stage === 'lobby' ? (
           <MovieNightLobby
             room={room}
             isHost={isHost}
@@ -825,5 +863,43 @@ function ParticipantPanel({ room }: { room: MovieNightLiveState }) {
           : 'Ballot choices stay hidden, even from the host.'}
       </p>
     </aside>
+  )
+}
+
+function SharedPreview({ room, busy, choose }: {
+  room: MovieNightLiveState
+  busy: boolean
+  choose: (action: string, candidateId?: string) => Promise<void>
+}) {
+  const [revealed, setRevealed] = useState<number | null>(null)
+  const preview = room.preview
+  const director = room.participants.find(p => preview ? p.id === preview.directorId : p.isHost)
+  const mine = director?.id === room.participantId
+  const movie = room.candidates.find(c => c.id === preview?.candidateId)
+  const host = room.participants.some(p => p.id === room.participantId && p.isHost)
+  return (
+    <details className="mb-5 rounded-2xl bg-ns-surface p-5 text-ns-text" open={movie ? true : undefined}>
+      <summary className="cursor-pointer break-words font-semibold">Trailer room · {director?.displayName} has the remote</summary>
+      <p className="mt-2 text-sm text-ns-muted">Everyone sees the same selection. Trailers may reveal plot details. Each person starts playback on their own device.</p>
+      {movie && <div className="my-4">
+        <h2 className="mb-3 font-display text-2xl" aria-live="polite">{movie.title}</h2>
+        {preview?.key ? revealed === preview.revision ?
+          <iframe title={movie.title + ' official trailer'} className="aspect-video w-full rounded-xl" allowFullScreen
+            src={'https://www.youtube-nocookie.com/embed/' + preview.key + '?rel=0'} />
+          : <Button onClick={() => setRevealed(preview.revision)}>Reveal trailer</Button>
+          : <p className="text-sm text-ns-muted">No official trailer available for this pick.</p>}
+      </div>}
+      {(mine || host) && <div className="mt-4 flex flex-wrap items-center gap-3">
+        <select aria-label="Choose a trailer for everyone" value={movie?.id ?? ''} disabled={busy}
+          className="min-h-11 w-full min-w-0 rounded-xl bg-ns-surface-2 px-3 text-ns-text sm:w-72"
+          onChange={e => void choose(e.target.value ? 'preview' : 'stop', e.target.value)}>
+          <option value="">No trailer selected</option>
+          {room.candidates.map(c => <option value={c.id} key={c.id}>{c.title}</option>)}
+        </select>
+        <Button variant="outline" disabled={busy || room.participantCount < 2} onClick={() => void choose('pass')}>
+          {mine ? 'Pass the remote' : 'Take back the remote'}
+        </Button>
+      </div>}
+    </details>
   )
 }

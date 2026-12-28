@@ -16,7 +16,14 @@ export const DEFAULT_THEATER_AVATAR: TheaterAvatar = {
   skin: '#b76e52', suit: '#151d46', accent: '#9d7cff', silhouette: 'classic', accessory: 'visor',
 }
 
+export const SHORT_PROGRAMS = ['Feel good', 'Quiet reflections', 'After dark', 'AI shorts'] as const
+export const SHORT_LIMIT = 1200
+
 export interface TheaterPremiere {
+  ownUploadId?: string
+  program: string | null
+  pitch: string | null
+  creatorUsername: string
   id: string
   title: string
   description: string
@@ -42,6 +49,8 @@ export interface TheaterParticipant {
 }
 
 export interface TheaterRoomData {
+  followsOwner?: boolean
+  mutualFollow?: boolean
   premiere: TheaterPremiere
   serverNow: string
   participants: TheaterParticipant[]
@@ -121,6 +130,12 @@ export function parsePremiereInput(value: unknown, now = Date.now()) {
   const description = string('description')
   const uploadId = string('uploadId')
   const adCopy = string('adCopy')
+  const program = string('program')
+  const pitch = string('pitch')
+  if (program && !SHORT_PROGRAMS.some(label => label === program))
+    throw new TheaterError('Choose a shorts program.')
+  if (program && (!pitch || pitch.length > 120))
+    throw new TheaterError('Write a spoiler-free pitch of up to 120 characters.')
   const startsAt = new Date(string('startsAt'))
   if (!title || title.length > 120) throw new TheaterError('Give your premiere a title of 1–120 characters.')
   if (description.length > 1000) throw new TheaterError('Keep the description under 1,000 characters.')
@@ -133,10 +148,13 @@ export function parsePremiereInput(value: unknown, now = Date.now()) {
   if (typeof durationSeconds !== 'number' || !Number.isInteger(durationSeconds) || durationSeconds < 1 || durationSeconds > 14_400) {
     throw new TheaterError('Choose a playable video between one second and four hours long.')
   }
+  if (program && (body.kind !== 'film' || durationSeconds > SHORT_LIMIT))
+    throw new TheaterError('Programs accept finished films of up to 20 minutes.')
   if (!THEATER_CAPACITIES.some(capacity => capacity === body.capacity)) throw new TheaterError('Choose a 24, 48, or 96 seat theater.')
   if (body.promoted !== undefined && typeof body.promoted !== 'boolean') throw new TheaterError('Choose whether to promote this premiere.')
   if (adCopy.length > 180 || (body.promoted && !adCopy)) throw new TheaterError('Add an ad headline of 1–180 characters.')
   return {
+    program: program || null, pitch: program ? pitch : null,
     title, description, uploadId, kind: body.kind, startsAt,
     endsAt: new Date(startsAt.getTime() + durationSeconds * 1000), durationSeconds,
     capacity: body.capacity as number, promoted: body.promoted === true, adCopy: body.promoted ? adCopy : null,
@@ -148,4 +166,30 @@ export function parseTheaterRating(value: unknown) {
     throw new TheaterError('Choose a rating from 1 to 5 stars.')
   }
   return value
+}
+
+// Build a playable triple bill from scheduled films. Leave time for the required rating.
+export function shortsProgram(shows: TheaterPremiere[], mood: string, now: number) {
+  const eligible = shows.filter(p => p.program && (!mood || p.program === mood) &&
+    (p.status === 'live' || p.status === 'upcoming') && p.reservedSeats < p.capacity &&
+    Date.parse(p.startsAt) < now + 7 * 86400000)
+    .sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt))
+  // The earliest second film can be too far from the third. Try the
+  // other start times before settling for a double bill.
+  function follows(previous: TheaterPremiere, next: TheaterPremiere) {
+    const gap = Date.parse(next.startsAt) - Date.parse(previous.endsAt)
+    return previous.program === next.program && gap >= 60000 && gap <= 20 * 60000 &&
+      (previous.title !== next.title || previous.creatorUsername !== next.creatorUsername)
+  }
+  const following = new Map(eligible.map(show => [show, eligible.filter(next => follows(show, next))]))
+  let best = eligible.slice(0, 1)
+  for (const [opening, options] of following) {
+    for (const middle of options) {
+      if (best.length === 1) best = [opening, middle]
+      const end = following.get(middle)?.find(p =>
+        p.title !== opening.title || p.creatorUsername !== opening.creatorUsername)
+      if (end) return [opening, middle, end]
+    }
+  }
+  return best
 }

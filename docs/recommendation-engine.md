@@ -39,6 +39,9 @@ shown or quoted in a reason.
 When a live room starts, the ballot is rebuilt for the signed-in members who
 actually joined. If that fails, the host's list is used. In voting, Watch is +2,
 Maybe +1 and Pass -2. A unanimous Watch wins immediately.
+After everyone finishes, equal top vote scores trigger a private runoff.
+Group fit and then ballot position determine the top two seeds. Each member
+gets one locked choice. An even split goes to the first seed.
 
 Privacy: a private rating or watchlist is never sent to a friend's planner. A
 film seen privately looks like any other boundary. Notes in live rooms name

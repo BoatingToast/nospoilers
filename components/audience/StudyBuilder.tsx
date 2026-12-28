@@ -32,7 +32,16 @@ export default function StudyBuilder() {
     audienceRequest<{ uploads: Array<{ id: string; title: string }> }>('/api/audience/uploads', {
       signal: controller.signal,
     })
-      .then((data) => setUploads(data.uploads))
+      .then((data) => {
+        if (controller.signal.aborted) return
+        setUploads(data.uploads)
+        const requested = new URLSearchParams(window.location.search).get('upload')
+        const film = data.uploads.find(u => u.id === requested)
+        if (film) {
+          setTitle(current => current || film.title)
+          setVariants(rows => rows.map((v, i) => i === 0 && !v.uploadId ? { ...v, uploadId: film.id } : v))
+        }
+      })
       .catch(() => {
         if (!controller.signal.aborted)
           setUploadError('Video uploads could not be loaded. You can still create a text preview.')

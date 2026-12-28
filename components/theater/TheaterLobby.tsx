@@ -7,13 +7,13 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties }
 import Button from '@/components/ui/Button'
 import { Skeleton } from '@/components/ui/Skeleton'
 import { ArrowRightIcon, CloseIcon } from '@/components/icons'
-import type { TheaterPremiere } from '@/lib/theater'
+import { SHORT_PROGRAMS, shortsProgram, type TheaterPremiere } from '@/lib/theater'
 import type { TheaterDoor, WalkControls, WalkDirection } from './TheaterMultiplexScene'
 import { durationLabel, hudControl, hudSurface, LivePing, premiereDate, theaterRequest } from './TheaterShared'
 import styles from './theater.module.css'
 
 const TheaterMultiplexScene = dynamic(() => import('./TheaterMultiplexScene'), { ssr: false })
-type Lobby = { premieres: TheaterPremiere[]; pendingRatingId: string | null }
+type Lobby = { serverNow: number; following: string[]; premieres: TheaterPremiere[]; pendingRatingId: string | null }
 
 const WALK_CONTROLS: Array<[WalkDirection, string, string, string]> = [
   ['forward', '-rotate-90', 'Move forward', 'col-start-2'],
@@ -36,13 +36,16 @@ function ShowtimeRow({ premiere, index }: { premiere: TheaterPremiere; index: nu
           </p>
           <span className="flex-shrink-0 text-sm tabular-nums text-ns-muted">{premiere.reservedSeats}/{premiere.capacity} seats</span>
         </div>
+        {premiere.program && <p className="mt-2 font-semibold text-ns-secondary-readable">{premiere.program} · Short film</p>}
         <h3 className="mt-2 break-words font-heading text-xl font-bold text-ns-text">{premiere.title}</h3>
         <p className="mt-1 text-sm text-ns-muted">{premiereDate(premiere.startsAt)} · {durationLabel(premiere.durationSeconds)}</p>
         <p className="mt-1 text-sm text-ns-muted">By {premiere.creatorName}{premiere.isOwner ? ' · Your premiere' : ''}</p>
+        {premiere.pitch && <p className="mt-2 break-words text-sm text-ns-text">{premiere.pitch}</p>}
         <div aria-hidden="true" className="mt-3 h-1 overflow-hidden rounded-full bg-ns-bg">
           <div className={`h-full rounded-full bg-ns-accent ${styles.meter} ${styles.barGrow}`} style={{ transform: `scaleX(${filled})` }} />
         </div>
       </Link>
+      {premiere.isOwner && premiere.program && <Link className="block px-4 py-3 text-sm text-ns-secondary-readable" href={`/creator/audience/new?upload=${premiere.ownUploadId}`}>Get feedback on this cut →</Link>}
     </li>
   )
 }
@@ -56,6 +59,7 @@ export default function TheaterLobby() {
   const [nearDoor, setNearDoor] = useState<TheaterDoor | null>(null)
   const [showtimes, setShowtimes] = useState(false)
   const [help, setHelp] = useState(true)
+  const [mood, setMood] = useState('')
   const [tab, setTab] = useState<'all' | 'mine'>('all')
   const refresh = useCallback(async () => {
     try { setData(await theaterRequest<Lobby>('/api/theater')); setError('') }
@@ -93,6 +97,7 @@ export default function TheaterLobby() {
   }), [premieres])
   const enterDoor = useCallback((door: TheaterDoor) => { if (door.href) router.push(door.href) }, [router])
   const controlsReady = useCallback((controls: WalkControls | null) => { movementRef.current = controls }, [])
+  const program = useMemo(() => data ? shortsProgram(premieres, mood, data.serverNow) : [], [data, premieres, mood])
   const listed = tab === 'mine' ? data?.premieres.filter(p => p.isOwner) ?? [] : premieres
   const stopMoving = () => { for (const key of ['forward', 'backward', 'left', 'right'] as const) movementRef.current?.(key, false) }
   const promotion = premieres.find(p => p.promoted)
@@ -196,6 +201,42 @@ export default function TheaterLobby() {
             </Link>
           )}
 
+          {data && (
+            <section className="my-5 border-y border-ns-border py-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="font-display text-2xl text-ns-text">This week in shorts</h3>
+                <Link href="/theater/new" className="py-2 text-sm font-semibold text-ns-secondary-readable hover:underline">Submit a short →</Link>
+              </div>
+              <div className="mt-3 flex flex-wrap gap-2">
+                {['', ...SHORT_PROGRAMS].map(label => (
+                  <button key={label} aria-pressed={mood === label} onClick={() => setMood(label)}
+                    className={`min-h-10 rounded-full px-3 text-sm ${mood === label ? 'bg-ns-text text-ns-bg' : 'bg-ns-surface-2 text-ns-text'}`}>
+                    {label || 'Featured'}
+                  </button>
+                ))}
+              </div>
+              {program.length > 0 ? (
+                <ol className="mt-3 divide-y divide-ns-border">
+                  {program.map(p => (
+                    <li key={p.id} className="py-3">
+                      <Link className="block hover:underline" href={`/theater/${p.id}`}>
+                        <span className="text-sm text-ns-secondary-readable">{p.program} · {premiereDate(p.startsAt)} · {durationLabel(p.durationSeconds)}</span>
+                        <strong className="mt-1 block break-words text-lg text-ns-text">{p.title}</strong>
+                        <span className="block break-words text-sm text-ns-muted">{p.pitch}</span>
+                      </Link>
+                      <div className="mt-2 flex items-center justify-between gap-3 text-sm">
+                        <Link className="truncate text-ns-muted hover:underline" href={`/profile/${p.creatorUsername}`}>{p.creatorName}</Link>
+                        {!p.isOwner && <Link href={`/profile/${p.creatorUsername}`} className="shrink-0 font-semibold text-ns-secondary-readable">
+                          {data.following?.includes(p.creatorUsername) ? 'Following' : 'Follow filmmaker →'}
+                        </Link>}
+                        {p.isOwner && <Link className="text-ns-secondary-readable" href={`/creator/audience/new?upload=${p.ownUploadId}`}>Test this cut →</Link>}
+                      </div>
+                    </li>
+                  ))}
+                </ol>
+              ) : <p className="mt-4 text-sm leading-relaxed text-ns-muted">No seats available in this program in the next seven days.</p>}
+            </section>
+          )}
           <div className="my-5 flex gap-1 rounded-full bg-ns-surface-2 p-1">
             {(['all', 'mine'] as const).map(value => (
               <button

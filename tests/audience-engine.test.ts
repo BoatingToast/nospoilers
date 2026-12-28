@@ -220,3 +220,24 @@ test('mutations reject cross-origin and cross-site cookie requests', () => {
     ),
   )
 })
+
+// @ts-expect-error Intentional direct TypeScript import for node:test.
+import { readMoments, reactionTimeline } from '../lib/audience-engine.ts'
+
+test('private marks require distinct valid reactions and seconds', () => {
+  const mark = { second: 19, reaction: 'hooked' }
+  assert.deepEqual(readMoments(undefined), [])
+  for (const bad of [null, [mark, mark], [{ second: 0.5, reaction: 'hooked' }],
+    [{ second: 14400, reaction: 'spoiler' }], [{ second: 2, reaction: 'constructor' }],
+    Array.from({ length: 31 }, (_, second) => ({ second, reaction: 'hooked' }))]) {
+    assert.throws(() => readMoments(bad))
+  }
+})
+
+test('each reaction needs five distinct viewers in its own ten-second interval', () => {
+  const repeated = [11, 14, 19, 20].map(second => ({ reaction: 'confused', second }))
+  const responses = Array(4).fill(repeated)
+  assert.deepEqual(reactionTimeline(responses), [])
+  assert.deepEqual(reactionTimeline([...responses, [{ second: 10, reaction: 'confused' }]]),
+    [{ second: 10, reaction: 'confused', viewers: 5 }])
+})

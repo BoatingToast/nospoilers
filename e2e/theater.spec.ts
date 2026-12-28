@@ -89,3 +89,56 @@ test('a required rating survives reload and Escape, then unlocks after submissio
   await expect(dialog).not.toBeVisible()
   await expect(page.getByText('Thank you for your 4-star rating.')).toBeVisible()
 })
+
+test('a labeled short opens its screening and the mood can be changed', async ({ page }) => {
+  const now = Date.now()
+  const premiere = {
+    ...roomFixture().premiere, startsAt: new Date(now + 3600000).toISOString(),
+    endsAt: new Date(now + 3720000).toISOString(), program: 'AI shorts',
+    creatorUsername: 'indie', pitch: 'A quiet miniature in pastels.',
+  }
+  await page.route('**/api/theater', route => route.fulfill({ json: {
+    serverNow: now, premieres: [premiere], following: [], pendingRatingId: null,
+  } }))
+  await mockRoom(page)
+  await gotoHydrated(page, '/theater')
+  await page.getByRole('button', { name: 'Showtimes', exact: true }).click()
+  const lineup = page.locator('section').filter({ has: page.getByRole('heading', { name: /week in shorts/i }) }).last()
+  await lineup.getByRole('button', { name: /Feel good/i }).click()
+  await expect(lineup.getByText(/No seats available/)).toBeVisible()
+  await lineup.getByRole('button', { name: /AI shorts/ }).click()
+  await expect(lineup.getByText('Follow filmmaker →')).toHaveAttribute('href', '/profile/indie')
+  await lineup.getByText(premiere.pitch).click()
+  await expect(page).toHaveURL(/theater\/fixture/)
+})
+
+test('manual caption edits survive a failed save and can be retried without Mux', async ({ page }) => {
+  await page.route('**/api/theater/uploads', route => route.fulfill({ json: {
+    uploads: [{ id: 'sample', title: 'Example cut', description: '', mimeType: 'video/mp4' }],
+  } }))
+  await page.route('**/api/theater/uploads/sample', route => route.fulfill({ json: {
+    url: '/test-preview.mp4', captions: null, pending: false, automatic: false,
+  } }))
+  await page.route('**/test-preview.mp4', route => route.fulfill({ status: 404 }))
+  let attempts = 0
+  const track = 'WEBVTT\n\n00:01.000 --> 00:03.000\n[Footsteps]'
+  await page.route('**/api/theater/uploads/sample/captions', async route => {
+    expect(route.request().postDataJSON()).toEqual({ action: 'save', text: track })
+    attempts++
+    if (attempts === 1) return route.fulfill({ status: 503, json: { error: 'Retry saving.' } })
+    await route.fulfill({ json: { pending: false } })
+  })
+  await gotoHydrated(page, '/theater/new')
+  await page.locator('select').first().selectOption('sample')
+  await page.getByText(/English captions ·/).click()
+  await expect(page.getByRole('button', { name: /Send to Mux/ })).toHaveCount(0)
+  const editor = page.getByLabel('English WebVTT captions')
+  await editor.fill(track)
+  const save = page.getByRole('button', { name: 'Save captions' })
+  await save.click()
+  await expect(page.getByText('Retry saving.')).toBeVisible()
+  await expect(editor).toHaveValue(track)
+  await save.click()
+  await expect(page.getByText('Captions saved.')).toBeVisible()
+  await expect(save).toBeDisabled()
+})

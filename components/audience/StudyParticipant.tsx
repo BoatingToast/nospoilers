@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useSession } from 'next-auth/react'
 import Button from '@/components/ui/Button'
 import PageHeader from '@/components/ui/PageHeader'
-import { DEFAULT_FACETS, FACETS, FACET_LABELS, type Facet } from '@/lib/audience-engine'
+import { MOMENT_LABELS, momentTime, type Moment, DEFAULT_FACETS, FACETS, FACET_LABELS, type Facet } from '@/lib/audience-engine'
 import type { StudyPublic, StudySession } from '@/lib/audience-types'
 import {
   audienceRequest,
@@ -38,6 +38,9 @@ export default function StudyParticipant({ code }: { code: string }) {
     [expectation, setExpectation] = useState(0)
   const [reasons, setReasons] = useState<Facet[]>([]),
     [note, setNote] = useState('')
+  const videoRef = useRef<HTMLVideoElement>(null)
+  const [moments, setMoments] = useState<Moment[]>([])
+  const [played, setPlayed] = useState(false)
   const previewRef = useRef<HTMLDivElement>(null)
   const noticeRef = useRef<HTMLDivElement>(null)
   const eventChain = useRef<Promise<unknown>>(Promise.resolve())
@@ -83,6 +86,7 @@ export default function StudyParticipant({ code }: { code: string }) {
         setIntent(value.feedback?.intent ?? 0)
         setExpectation(value.feedback?.expectation ?? 0)
         setReasons((value.feedback?.reasons ?? []) as Facet[])
+        setMoments(value.feedback?.moments ?? [])
         setNote(value.feedback?.note ?? '')
       })
       .catch((cause) => {
@@ -146,7 +150,7 @@ export default function StudyParticipant({ code }: { code: string }) {
     setActionError('')
     try {
       await eventChain.current
-      const body = JSON.stringify({ rating, intent, expectation, reasons, note })
+      const body = JSON.stringify({ rating, intent, expectation, reasons, note, moments })
       if (feedbackAttempt.current?.body !== body)
         feedbackAttempt.current = { body, key: crypto.randomUUID() }
       await audienceRequest(`/api/audience/studies/${code}/feedback`, {
@@ -157,6 +161,7 @@ export default function StudyParticipant({ code }: { code: string }) {
           expectation,
           reasons,
           note,
+          moments,
           eventKey: feedbackAttempt.current.key,
         }),
       })
@@ -189,6 +194,8 @@ export default function StudyParticipant({ code }: { code: string }) {
       await eventChain.current.catch(() => undefined)
       await audienceRequest(`/api/audience/studies/${code}/participation`, { method: 'DELETE' })
       setSession(null)
+      setMoments([])
+      setPlayed(false)
       setWithdrawn(true)
       setWithdrawConfirm(false)
     } catch (cause) {
@@ -281,7 +288,7 @@ export default function StudyParticipant({ code }: { code: string }) {
                           Your research choices
                         </h3>
                         <p className="text-base leading-relaxed text-ns-muted">
-                          We record your preferences, assigned preview, preview interactions, and
+                          We record your preferences, assigned preview, preview interactions, optional timed reactions, and
                           feedback. The creator receives aggregate results and reviewed,
                           unattributed comments. NoSpoilers administrators can inspect individual
                           research records for quality. Participation is voluntary.
@@ -343,12 +350,14 @@ export default function StudyParticipant({ code }: { code: string }) {
                       )}
                       {session.videoUrl && (
                         <video
+                          ref={videoRef}
                           controls
                           playsInline
                           preload="metadata"
                           src={session.videoUrl}
                           className="mb-5 aspect-video w-full rounded-xl bg-ns-bg"
                           onPlay={() => {
+                            setPlayed(true)
                             void sendEvent('exposure', 0, `exposure-${session.id}`)
                             void sendEvent('start', 0, `start-${session.id}`)
                           }}
@@ -371,6 +380,37 @@ export default function StudyParticipant({ code }: { code: string }) {
                             )
                           }
                         />
+                      )}
+                      {session.videoUrl && session.status === 'active' && !saved && (
+                        <fieldset className="mb-6" disabled={busy}>
+                          <legend className="font-semibold text-ns-text">Mark a moment</legend>
+                          <p className="my-2 text-sm text-ns-muted">Tap during playback or pause first. Marks save with your feedback.</p>
+                          <div className="flex flex-wrap gap-2">
+                            {Object.entries(MOMENT_LABELS).map(([reaction, label]) => (
+                              <button key={reaction} type="button" disabled={!played || busy || moments.length >= 30}
+                                className="rounded-full bg-ns-surface-3 px-4 py-3 text-sm font-semibold text-ns-text hover:bg-ns-surface-2 disabled:opacity-50"
+                                onClick={() => {
+                                  const video = videoRef.current
+                                  if (!video || !Number.isFinite(video.duration)) return
+                                  const second = Math.max(0, Math.floor(Math.min(video.currentTime, video.duration - 0.001)))
+                                  setMoments(old => old.some(m => m.second === second && m.reaction === reaction)
+                                    ? old : [...old, { second, reaction: reaction as Moment['reaction'] }])
+                                }}>{label}</button>
+                            ))}
+                          </div>
+                          <p role="status" className="my-2 text-sm text-ns-muted">{moments.length} of 30 marked</p>
+                          <ul className="max-h-40 overflow-auto">
+                            {moments.map(({ second, reaction }, index) => (
+                              <li key={second + reaction} className="flex items-center justify-between gap-2 border-t border-ns-border py-2 text-sm">
+                                <button type="button" className="text-left text-ns-text" onClick={() => {
+                                  if (videoRef.current) videoRef.current.currentTime = second
+                                }}><span className="mr-3 tabular-nums text-ns-secondary-readable">{momentTime(second)}</span>{MOMENT_LABELS[reaction]}</button>
+                                <button type="button" className="p-2 text-ns-muted" aria-label={'Remove ' + MOMENT_LABELS[reaction] + ' at ' + momentTime(second)}
+                                  onClick={() => setMoments(old => old.filter((_, i) => i !== index))}>Remove</button>
+                              </li>
+                            ))}
+                          </ul>
+                        </fieldset>
                       )}
                       {session.concept && (
                         <p className="whitespace-pre-wrap text-base leading-loose text-ns-text">

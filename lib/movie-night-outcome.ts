@@ -8,6 +8,7 @@ export interface MovieNightOutcomeCandidate {
 }
 
 export type MovieNightOutcome =
+  | { status: 'runoff'; matchedCandidateId: null; finalists: string[] }
   | { status: 'matched'; matchedCandidateId: string }
   | { status: 'no_match'; matchedCandidateId: null }
   | null
@@ -41,11 +42,15 @@ export function decideMovieNightOutcome(
     if (vote.value === 'watch') return total + 2
     if (vote.value === 'maybe') return total + 1
     return total - 2
-  }, candidate.groupFit / 100)
+  }, 0)
 
-  const best = [...candidates].sort((a, b) =>
-    score(b) - score(a) || a.position - b.position,
-  )[0]
+  const ranked = [...candidates].sort((a, b) =>
+    score(b) - score(a) || b.groupFit - a.groupFit || a.position - b.position,
+  )
+  const best = ranked[0]
+  if (ranked.length > 1 && score(best) === score(ranked[1])) {
+    return { status: 'runoff', matchedCandidateId: null, finalists: ranked.slice(0, 2).map(c => c.id) }
+  }
 
   return best ? { status: 'matched', matchedCandidateId: best.id } : null
 }

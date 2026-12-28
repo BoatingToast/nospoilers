@@ -216,6 +216,7 @@ model AudienceParticipant {
   completedAt    DateTime?
   interestedAt   DateTime?
   feedbackAt     DateTime?
+  moments Json @default("[]")
   progress       Int @default(0)
   rating         Int?
   intent         Int?
@@ -548,6 +549,8 @@ model UploadedMovie {
   tmdbId           Int?
   originalFileName String    @db.VarChar(255)
   storagePath      String    @unique
+  captionJob String?
+  captions String?
   mimeType         String
   fileSize         Int
   // Merged automatic and creator-supplied viewing options for the selected region.
@@ -579,6 +582,8 @@ model TheaterPremiere {
   startsAt        DateTime
   endsAt          DateTime
   durationSeconds Int
+  pitch String?
+  program String?
   capacity        Int      @default(48)
   promoted        Boolean  @default(false)
   adCopy          String?  @db.VarChar(180)
@@ -1080,6 +1085,8 @@ model MovieNightRoom {
   avoidDivisive      Boolean                     @default(false)
   status             String                      @default("lobby") // lobby | voting | matched | no_match | closed
   matchedCandidateId String?
+  preview Json @default("{}")
+  finalists String[] @default([])
   matchedCandidate   MovieNightRoomCandidate?    @relation("MatchedCandidate", fields: [matchedCandidateId], references: [id], onDelete: SetNull)
   participants       MovieNightRoomParticipant[]
   candidates         MovieNightRoomCandidate[]   @relation("RoomCandidates")
@@ -1101,6 +1108,7 @@ model MovieNightRoomParticipant {
   displayName String
   avatarUrl   String?
   tokenHash   String           @unique
+  finalPick String?
   isHost      Boolean          @default(false)
   votes       MovieNightVote[]
   joinedAt    DateTime         @default(now())

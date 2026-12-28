@@ -96,3 +96,34 @@ test('guest waits in the lobby and automatically enters voting when the host sta
   }))
   expect(dimensions.content).toBeLessThanOrEqual(dimensions.viewport)
 })
+
+test('a shared pick stays behind an explicit trailer reveal', async ({ page }) => {
+  await page.route(`**/api/movie-night/rooms/${code}`, route => route.fulfill({ json: {
+    ...room('lobby', 'guest'),
+    preview: { directorId: 'host', candidateId: candidates[0].id, key: 'abcde123456', revision: 1 },
+  } }))
+  await gotoHydrated(page, `/movie-night/${code}`)
+  await expect(page.getByRole('button', { name: 'Reveal trailer' })).toBeVisible()
+  await expect(page.locator('iframe[src*="youtube"]')).toHaveCount(0)
+  await expect(page.getByRole('combobox', { name: /trailer/i })).toHaveCount(0)
+})
+
+test('a private runoff locks both cards after one selection', async ({ page }) => {
+  let picked = false
+  await page.addInitScript(roomCode => {
+    window.localStorage.setItem(`nospoilers:movie-night:${roomCode}`, 'host-token')
+  }, code)
+  await page.route(`**/api/movie-night/rooms/${code}`, route => route.fulfill({ json: {
+    ...room('voting', 'host'), status: 'runoff', finalists: candidates.map(c => c.id),
+    picked, pickCount: picked ? 1 : 0,
+  } }))
+  await page.route(`**/api/movie-night/rooms/${code}/choice`, async route => {
+    expect(route.request().postDataJSON()).toEqual({ action: 'pick', candidateId: candidates[1].id })
+    picked = true
+    await route.fulfill({ json: { ok: true } })
+  })
+  await gotoHydrated(page, `/movie-night/${code}`)
+  await page.getByRole('button', { name: /Second seed/i }).click()
+  await expect(page.getByRole('button', { name: /First seed/i })).toBeDisabled()
+  await expect(page.getByText(/1 of 2 voted/)).toBeVisible()
+})
