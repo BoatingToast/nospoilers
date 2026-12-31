@@ -20,17 +20,24 @@ test('spawns in the multiplex lobby and offers a screening room through showtime
 
 test('arrow keys move through the lobby to a door and E enters its screening room', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name.includes('mobile'), 'Keyboard walking is covered on desktop; mobile uses the visible controls.')
+  const start = new Date()
+  await page.clock.install({ time: start })
   await gotoHydrated(page, '/theater')
   const canvas = page.getByRole('img', { name: /Walkable cinema lobby/ })
   await expect(canvas).toBeVisible()
   await page.getByRole('button', { name: 'Dismiss walking instructions' }).click()
   await canvas.focus()
-  await page.keyboard.down('ArrowUp')
-  await page.waitForTimeout(1200)
-  await page.keyboard.up('ArrowUp')
-  await page.keyboard.down('ArrowLeft')
-  try { await expect(page.getByRole('button', { name: /Enter theater/ })).toBeVisible({ timeout: 6000 }) }
-  finally { await page.keyboard.up('ArrowLeft') }
+  // The lobby caps movement at 50 ms per frame, even on slow CI renderers.
+  await page.clock.pauseAt(new Date(start.getTime() + 60_000))
+  async function walk(key: string, frames: number) {
+    await page.keyboard.down(key)
+    for (let i = 0; i < frames; i++) await page.clock.fastForward(50)
+    await page.keyboard.up(key)
+  }
+  await walk('ArrowUp', 24)
+  await walk('ArrowLeft', 48)
+  await page.clock.resume()
+  await expect(page.getByRole('button', { name: /Enter theater/ })).toBeVisible()
   await page.keyboard.press('e')
   await expect(page.getByRole('img', { name: /First-person theater/ })).toBeVisible()
 })

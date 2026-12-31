@@ -130,6 +130,18 @@ export default async function DiscoverPage() {
         actions={<div className="w-full sm:w-64 xl:hidden"><SearchModal enableShortcut={false} /></div>}
       />
 
+      <Link href="/find" className="mt-6 block rounded-2xl border border-ns-secondary/50 bg-ns-surface p-6 hover:border-ns-secondary">
+        <h2 className="font-display text-3xl">What was that movie? <span className="text-ns-secondary-readable">→</span></h2>
+        <p className="mt-2 text-ns-muted">Describe the scene you remember to find the title.</p>
+      </Link>
+      <Link href="/blend" className="group mt-7 flex items-center justify-between gap-4 rounded-2xl border border-ns-secondary/40 bg-ns-secondary/10 px-6 py-5 hover:border-ns-secondary">
+        <div>
+          <h2 className="font-display text-2xl">Film Blend</h2>
+          <p className="mt-1 text-sm text-ns-muted">Pick two favorites and find a third movie that connects them.</p>
+        </div>
+        <span className="text-2xl text-ns-secondary-readable" aria-hidden>→</span>
+      </Link>
+
       {sections.length === 0 ? (
         <>
           <div className="mt-8"><FamilyNight /></div>
