@@ -7,7 +7,12 @@ const onAdminHost = [{ type: 'host' as const, value: ADMIN_HOST.replaceAll('.', 
 
 const nextConfig: NextConfig = {
   // The film graph is read from disk, which build tracing cannot see.
-  outputFileTracingIncludes: { '/**': ['./data/film-graph/*'] },
+  serverExternalPackages: ['onnxruntime-web'],
+  outputFileTracingIncludes: {
+    '/**': ['./data/film-graph/*'],
+    '/api/finder': ['./data/finder/scenes.gz', './data/finder/minilm.onnx', './data/finder/vocab.json',
+      './node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.{mjs,wasm}'],
+  },
   async redirects() {
     return [
       { source: '/', has: onAdminHost, destination: '/admin', permanent: false },

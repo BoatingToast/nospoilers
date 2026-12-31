@@ -166,6 +166,9 @@ export default function SearchModal({ compact = false, enableShortcut = true }: 
               </button>
             </div>
 
+            <Link href="/find" onClick={handleClose} className="block px-5 py-3 text-sm font-semibold text-ns-secondary-readable hover:underline">
+              Forgot the title? Describe a scene →
+            </Link>
             {loading && <p className="sr-only" role="status">Searching for {query.trim()}</p>}
 
             {/* Results */}

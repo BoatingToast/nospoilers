@@ -1,5 +1,7 @@
 'use client'
 
+import Link from 'next/link'
+
 import type { CSSProperties, ReactNode } from 'react'
 import { useSession } from 'next-auth/react'
 import Button from '@/components/ui/Button'
@@ -37,6 +39,9 @@ export default function Hero({ posters }: { posters?: ReactNode }) {
             <Button size="lg" href="/register" className="w-full flex-shrink-0 sm:w-auto">Build My Movie DNA</Button>
           )}
           <SearchBar />
+          <Link href="/find" className="mt-4 inline-block font-semibold text-ns-secondary-readable hover:underline">
+            Forgot the title? Describe a scene →
+          </Link>
         </div>
       </div>
 

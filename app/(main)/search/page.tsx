@@ -1,3 +1,4 @@
+import Link from 'next/link'
 import SearchBar from '@/components/landing/SearchBar'
 import SearchResultsClient from '@/components/search/SearchResultsClient'
 import PageHeader from '@/components/ui/PageHeader'
@@ -29,6 +30,9 @@ export default async function SearchPage({ searchParams }: Props) {
 
       <div className="mb-10 mt-6 lg:mb-12">
         <SearchBar initialValue={query} />
+        <Link className="mt-4 inline-block font-semibold text-ns-secondary-readable hover:underline" href="/find">
+          Forgot the title? Describe a scene →
+        </Link>
       </div>
       <SearchResultsClient query={query} />
     </div>

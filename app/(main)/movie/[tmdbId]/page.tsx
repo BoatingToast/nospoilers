@@ -325,6 +325,11 @@ export default async function MoviePage({ params }: Props) {
           <WhoWouldEnjoy wouldEnjoy={audience.wouldEnjoy} mightNotEnjoy={audience.mightNotEnjoy} />
         </div>
 
+        <Link href={`/blend?a=${movie.id}`} className="block rounded-2xl border border-ns-border bg-ns-surface p-5 hover:border-ns-secondary">
+          <span className="font-semibold text-ns-secondary-readable">Film Blend →</span>
+          <span className="mt-1 block text-ns-muted">Mix {movie.title} with another favorite to find your next watch.</span>
+        </Link>
+
         {/* Similar movies */}
         <SimilarMovies movieTitle={movie.title} matches={relatedMovies} />
 
