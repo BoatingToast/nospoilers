@@ -9,7 +9,25 @@ permissions:
   contents: read
 
 jobs:
-  validate:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        command: [npm audit --audit-level=high, npm run lint, npm run typecheck, npm run test:unit]
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/nospoilers_test
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: ${{ matrix.command }}
+
+  integration:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     services:
@@ -39,46 +57,129 @@ jobs:
       CRON_SECRET: ci-only-cron-secret
 
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npm audit --audit-level=high
-      - run: npm run db:deploy
-      - run: npm exec -- prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --exit-code
-      - run: npm run lint
-      - run: npm run typecheck
-      - run: npm run test:unit
+      - name: Prepare isolated audience database
+        run: |
+          echo 'CREATE DATABASE audience_engine_test' | npm exec -- prisma db execute --stdin --schema prisma/schema.prisma
+          echo "AUDIENCE_TEST_DATABASE_URL=${DATABASE_URL%/*}/audience_engine_test" >> "$GITHUB_ENV"
+      - name: Check migration history and upgrade from the PR base
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git diff --exit-code --no-renames --diff-filter=MDT "$BASE_SHA" HEAD -- prisma/migrations
+          if ! git diff --quiet "$BASE_SHA" HEAD -- prisma/migrations; then
+            git archive "$BASE_SHA" prisma | tar -x -C "$RUNNER_TEMP"
+            DATABASE_URL="$AUDIENCE_TEST_DATABASE_URL" npm exec -- prisma migrate deploy --schema "$RUNNER_TEMP/prisma/schema.prisma"
+          fi
+      - name: Apply migrations and check schema drift
+        run: |
+          for url in "$DATABASE_URL" "$AUDIENCE_TEST_DATABASE_URL"; do
+            export DATABASE_URL="$url"
+            npm run db:deploy
+            npm exec -- prisma migrate status
+            npm exec -- prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --exit-code
+          done
+      - run: npx playwright install --with-deps chromium
       - uses: actions/cache@v4
         with:
           path: .next/cache
           key: ${{ runner.os }}-nextjs-${{ hashFiles('package-lock.json') }}-${{ hashFiles('app/**', 'components/**', 'lib/**', 'services/**', 'prisma/schema.prisma', 'next.config.ts', 'instrumentation.ts') }}
           restore-keys: ${{ runner.os }}-nextjs-${{ hashFiles('package-lock.json') }}-
-      - name: Build and exercise production backend
+      - name: Build and test production server
         run: |
           node e2e/support/mock-tmdb-server.mjs --port 4100 > /tmp/tmdb-fixture.log 2>&1 &
           fixture_pid=$!
           trap 'kill "$fixture_pid" ${server_pid:+"$server_pid"} 2>/dev/null || true' EXIT
-          for attempt in {1..30}; do
-            if curl --fail --silent http://127.0.0.1:4100/health; then break; fi
-            sleep 1
-          done
+          curl -fsS --retry 15 --retry-connrefused --retry-delay 1 http://127.0.0.1:4100/health
           npm run build
           npm run start -- --hostname 127.0.0.1 --port 3000 > /tmp/nospoilers-server.log 2>&1 &
           server_pid=$!
-          for attempt in {1..60}; do
-            if curl --fail --silent http://127.0.0.1:3000/api/health; then break; fi
-            sleep 1
-          done
+          curl -fsS --retry 30 --retry-connrefused --retry-delay 1 "$NEXTAUTH_URL/api/health"
           npm run test:backend:integration
+          E2E_BASE_URL="$NEXTAUTH_URL" npm run test:e2e
+      - name: Test audience permissions and data lifecycle
+        env:
+          NEXTAUTH_URL: http://127.0.0.1:3107
+          NEXTAUTH_SECRET: audience-integration-test-secret
+        run: |
+          export DATABASE_URL="$AUDIENCE_TEST_DATABASE_URL"
+          node_modules/.bin/next start --hostname 127.0.0.1 --port 3107 > /tmp/audience-server.log 2>&1 &
+          trap 'kill $! 2>/dev/null || true' EXIT
+          curl -fsS --retry 30 --retry-connrefused --retry-delay 1 "$NEXTAUTH_URL/api/health"
+          npm run test:audience:integration
       - name: Upload backend logs on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: backend-ci-logs
           path: |
+            /tmp/audience-server.log
             /tmp/nospoilers-server.log
             /tmp/tmdb-fixture.log
+            playwright-report/
           if-no-files-found: ignore
+
+  # Keep the existing required check name for branch protection.
+  validate:
+    if: always()
+    needs: [checks, integration]
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "${{ needs.checks.result }}" = success && test "${{ needs.integration.result }}" = success
+
+  deploy:
+    needs: validate
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DEPLOY_PRODUCTION == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: production
+    concurrency:
+      group: production
+      cancel-in-progress: false
+    env:
+      VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm install --global vercel@69.12.0
+      - name: Stage production build without moving domains
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: |
+          : "${VERCEL_TOKEN:?}" "${VERCEL_ORG_ID:?}" "${VERCEL_PROJECT_ID:?}"
+          url=$(vercel deploy --prod --skip-domain --yes --token "$VERCEL_TOKEN")
+          echo "DEPLOYMENT_URL=$url" >> "$GITHUB_ENV"
+      - name: Verify release is still the main branch tip
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+      - name: Apply production migrations
+        env:
+          DATABASE_URL: ${{ secrets.MIGRATION_DATABASE_URL }}
+        run: |
+          : "${DATABASE_URL:?}"
+          npm run db:deploy
+          npm exec -- prisma migrate status
+      - name: Promote and check readiness
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          PRODUCTION_URL: ${{ vars.PRODUCTION_URL }}
+        run: |
+          : "${PRODUCTION_URL:?}"
+          vercel promote "$DEPLOYMENT_URL" --token "$VERCEL_TOKEN"
+          curl -fsS --retry 5 --retry-delay 3 --max-time 15 "$PRODUCTION_URL/api/health" | jq -e '.status == "ok"'

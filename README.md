@@ -209,6 +209,29 @@ Install Chromium once with `npx playwright install chromium`, then run
 so it does not need a real TMDb key or database. Set `E2E_BASE_URL` to run the
 same journeys against an already-running environment instead.
 
+### CI and production releases
+
+Require the `validate` check on `main`. It combines the dependency audit, lint,
+type checks, unit tests and production integration job. CI replays migrations
+on clean PostgreSQL and rejects edits to existing migrations. When a PR adds
+migrations, CI also upgrades a database built from the PR base. Both databases
+must match the Prisma schema. The backend and audience suites use separate
+databases. Playwright runs against the production build with local TMDb fixtures.
+
+To enable production delivery after a successful push to `main`:
+
+1. In the GitHub `production` environment, add secrets `VERCEL_TOKEN` and
+   `MIGRATION_DATABASE_URL` (the direct PostgreSQL connection for the same
+   database the production app uses). Set environment variables `VERCEL_ORG_ID`,
+   `VERCEL_PROJECT_ID` and `PRODUCTION_URL` (canonical origin without a trailing slash).
+2. Disable Vercel's automatic Git deployment for `main` only, keeping PR previews
+   enabled. Set the GitHub repository variable `DEPLOY_PRODUCTION` to `true`.
+3. On the next main push, Actions stages the Vercel production build, checks
+   the commit is current, applies pending migrations, promotes the build and
+   probes `/api/health`. Keep migrations compatible with the prior release,
+   which serves traffic during migration and may need to serve after rollback.
+   A failed readiness probe reports a failed release after promotion.
+
 ### Audience Engine
 
 Open `/creator/audience` to create a study, compare up to three text or private
