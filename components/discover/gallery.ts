@@ -1,13 +1,14 @@
 import * as THREE from 'three'
-import { Reflector } from 'three/addons/objects/Reflector.js'
+import { loadArchitecture } from './architecture'
 import { tmdbImageUrl } from '@/lib/utils'
 import type { GalleryRoom } from './collection'
 
 import { createCssRoom } from './gallery-css'
-import { addVisitors } from './visitors'
+import { loadVisitors } from './visitors'
 
 export interface GalleryControls {
   changeRoom: (index: number) => void
+  updateRooms: (rooms: GalleryRoom[]) => void
   press: (key: string, down: boolean) => void
   step: (key: string) => void
   toggleAudio: () => boolean
@@ -16,33 +17,6 @@ export interface GalleryControls {
 
 const clamp = THREE.MathUtils.clamp
 const damp = THREE.MathUtils.damp
-
-/** A seamless aggregate grain used for roughness and small variations in the stone. */
-function concrete() {
-  const surface = document.createElement('canvas')
-  surface.width = surface.height = 1024
-  const ctx = surface.getContext('2d')!
-  const pixels = ctx.createImageData(surface.width, surface.height)
-  for (let i = 0; i < pixels.data.length; i += 4) {
-    const grain = 160 + Math.random() * 64 - (Math.random() < 0.02 ? 70 : 0)
-    pixels.data.set([grain, grain, grain, 255], i)
-  }
-  ctx.putImageData(pixels, 0, 0)
-  for (let i = 0; i < 320; i++) {
-    const radius = Math.random() * 110
-    const x = Math.random() * 1024
-    const y = Math.random() * 1024
-    const patch = ctx.createRadialGradient(x, y, 0, x, y, radius)
-    patch.addColorStop(0, '#20190429')
-    patch.addColorStop(1, '#20190400')
-    ctx.fillStyle = patch
-    ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2)
-  }
-  const map = new THREE.CanvasTexture(surface)
-  map.wrapS = map.wrapT = THREE.RepeatWrapping
-  map.anisotropy = 4
-  return map
-}
 
 function lettering(title: string, width: number) {
   const canvas = document.createElement('canvas')
@@ -61,7 +35,7 @@ function lettering(title: string, width: number) {
 }
 
 export function createGallery(
-  host: HTMLElement, rooms: GalleryRoom[], select: (index: number) => void, fallback: () => void, software = false,
+  host: HTMLElement, rooms: GalleryRoom[], select: (index: number) => void, fallback: () => void, software = false, entered: (index: number) => void = () => {},
 ): GalleryControls {
   // Get the context explicitly. Some browsers block WebGL or reject the
   // high-performance GPU even when they support perspective transforms.
@@ -70,6 +44,7 @@ export function createGallery(
   const renderer = context ? new THREE.WebGLRenderer({ canvas: drawingSurface, context }) : null
   if (renderer) {
     renderer.toneMapping = THREE.ACESFilmicToneMapping
+    renderer.toneMappingExposure = 1.08
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5))
     renderer.shadowMap.enabled = true
     renderer.shadowMap.type = THREE.PCFShadowMap
@@ -83,14 +58,8 @@ export function createGallery(
   camera.rotation.order = 'YXZ'
   const eye = 1.65
   camera.position.set(0, eye, 3)
-  const stone = concrete()
-  const limestone = new THREE.MeshStandardMaterial({
-    color: 0x92877a, map: stone, bumpMap: stone, bumpScale: 0.035, roughnessMap: stone,
-  })
-  const walnut = new THREE.MeshStandardMaterial({ color: 0x492b1b, roughness: 0.55 })
   const bronze = new THREE.MeshStandardMaterial({ color: 0xc5965e, metalness: 0.68, roughness: 0.29 })
   const charcoal = new THREE.MeshStandardMaterial({ color: 0x201f1e, roughness: 0.8 })
-  const strip = new THREE.MeshBasicMaterial({ color: new THREE.Color(4, 2.6, 1.4) })
   const cube = new THREE.BoxGeometry()
   function box(parent: THREE.Object3D, mat: THREE.Material, x: number, y: number, z: number, w: number, h: number, d: number) {
     const mesh = new THREE.Mesh(cube, mat)
@@ -102,64 +71,23 @@ export function createGallery(
   }
 
   const front = -15
-  const width = 4.6
-  const ceiling = 5
-  scene.add(new THREE.HemisphereLight(0xffecd5, 0xc3aea0, 0.92))
-  box(scene, charcoal, 0, ceiling, -5, 9.6, 0.2, 22)
-  box(scene, charcoal, 0, 2.5, 5, 9.6, 5, 0.2)
-  box(scene, limestone, 0, 2.5, front - 0.1, 9.6, 5, 0.2)
-
-  // A recessed skylight, brass reveals, walnut fins and grazing light along both walls.
-  for (let z = -14; z <= 4; z += 3) {
-    box(scene, walnut, 0, 4.85, z, 9.2, 0.19, 0.14)
-    box(scene, strip, 0, 4.75, z, 4.6, 0.018, 0.035)
-  }
-  for (const side of [-1, 1]) {
-    const x = side * width
-    box(scene, limestone, x + side * 0.1, 2.5, -5, 0.2, 5, 20)
-    box(scene, bronze, x - side * 0.06, 0.12, -5, 0.12, 0.22, 20)
-    box(scene, strip, x - side * 0.09, 0.24, -5, 0.04, 0.018, 20)
-    box(scene, strip, side * 2.29, 4.73, -5, 0.045, 0.03, 19.8)
-    for (let i = 0; i < 12; i++) {
-      box(scene, walnut, side * (2.45 + i * 0.18), 4.8, -5, 0.085, 0.19, 20)
-    }
-    for (let z = -14.6; z <= 4; z += 3.45) {
-      for (let i = -2; i <= 2; i++) box(scene, walnut, side * 4.51, 2.5, z + i * 0.115, 0.2, 5, 0.072)
-    }
-    for (let i = 0; i < 10; i++) box(scene, walnut, side * (3.5 + i * 0.11), 2.5, front + 0.04, 0.06, 5, 0.17)
-    box(scene, strip, side * 3.43, 2.5, front + 0.04, 0.025, 5, 0.04)
-  }
-
-  // Project the live reflected room through a slightly rough stone surface.
-  const floor = new Reflector(new THREE.PlaneGeometry(9.6, 21), {
-    color: 0x555555, textureWidth: 768, textureHeight: 512, clipBias: 0.002,
-  })
-  floor.rotation.x = -Math.PI / 2
-  floor.position.z = -5
-  const surface = floor.material as THREE.ShaderMaterial
-  surface.uniforms.stone = { value: stone }
-  surface.fragmentShader = surface.fragmentShader.replace('void main()', 'uniform sampler2D stone;\nvoid main()')
-    .replace('gl_FragColor = vec4( blendOverlay( base.rgb, color ), 1.0 );', `
-      vec2 slab = vUv.xy / vUv.w;
-      float grain = texture2D(stone, slab * 4.).r;
-      vec2 offset = vec2(.0008, .0025) * (grain + .4);
-      vec3 reflection = base.rgb * .4;
-      reflection += texture2D(tDiffuse, slab + offset).rgb * .3;
-      reflection += texture2D(tDiffuse, slab - offset).rgb * .3;
-      gl_FragColor = vec4(vec3(.058,.05,.043) * grain + reflection * (.12 + .13 * grain), 1.);
-    `)
-  scene.add(floor)
-  for (const x of [-3, -1.5, 0, 1.5, 3]) box(scene, charcoal, x, 0.002, -5, 0.007, 0.003, 20)
-  for (let z = -14; z < 5; z += 1.5) box(scene, charcoal, 0, 0.002, z, 9.2, 0.003, 0.007)
-
+  const bounce = new THREE.HemisphereLight(0xffecd5, 0xc3aea0, 0.44)
+  scene.add(bounce)
+  // The static shell, fixtures, open portals and lighting atlas live in wing.glb.
   const loader = new THREE.TextureLoader()
   const prints: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial>[] = []
   const lights: THREE.PointLight[] = []
   let active = 0
   let dirty = true
   let closed = false
+  const architecture = renderer ? loadArchitecture(scene, renderer, () => {
+    if (closed) return
+    renderer.shadowMap.needsUpdate = true
+    dirty = true
+  }) : null
+
   let label: ReturnType<typeof lettering>
-  const back = new THREE.Vector3(0, 4.12, front + 0.12)
+  const back = new THREE.Vector3(0, 3.46, front + 0.34)
   function frame(x: number, z: number, angle: number, w: number, h: number) {
     const group = new THREE.Group()
     group.position.set(x, 1.94, z)
@@ -168,69 +96,101 @@ export function createGallery(
     box(group, charcoal, 0, 0, 0, w + 0.17, h + 0.17, 0.16).castShadow = true
     box(group, bronze, 0, 0, 0.088, w + 0.075, h + 0.075, 0.035)
     const art = new THREE.Mesh(new THREE.PlaneGeometry(w,h), new THREE.MeshStandardMaterial({
-      color: 0x161413, roughness: 0.22, metalness: 0.04, emissive: 0xffffff, emissiveIntensity: 0.58,
+      color: 0x161413, roughness: 0.45, metalness: 0.01, emissive: 0xffffff, emissiveIntensity: 0.83,
     }))
     art.position.z = 0.11
     group.add(art)
     prints.push(art)
-    const reflected = new THREE.PointLight(0xffbb80, 2, 5)
-    reflected.position.set(0, -1.25, 0.85)
+    const reflected = new THREE.PointLight(0xffbb80, 0.7, 4.2)
+    reflected.position.set(0, -1.25, 0.68)
     group.add(reflected)
     lights.push(reflected)
-    const spot = new THREE.SpotLight(0xffe0b8, 34, 7, 0.51, 0.85)
-    spot.position.set(0, 2.74, 1.68)
-    spot.target = art
-    group.add(spot)
-    box(group, charcoal, 0, 2.79, 1.68, 0.19, 0.23, 0.2)
-    box(group, strip, 0, 2.66, 1.68, 0.14, 0.02, 0.15)
+    // Anti-reflective glazing sits just in front of the replaceable print.
+    const cover = new THREE.Mesh(art.geometry, new THREE.MeshPhysicalMaterial({
+      color: 0xd6efff, transparent: true, opacity: 0.055, roughness: 0.23,
+      depthWrite: false, ior: 1.5, specularIntensity: 0.45,
+    }))
+    cover.position.z = 0.125
+    group.add(cover)
   }
-  frame(0, front + 0.1, 0, 5.7, 2.9)
+  // Ten positions correspond to all ten titles on a full Discover shelf.
+  frame(-2.78, front + 0.18, 0, 1.94, 2.91)
   for (let i = 0; i < 4; i++) {
     const z = -2.5 - i * 3.45
     frame(-4.48, z, Math.PI / 2, 1.88, 2.82)
     frame(4.48, z, -Math.PI / 2, 1.88, 2.82)
-    const lamp = new THREE.PointLight(0xffdcac, 12, 8)
-    lamp.position.set(0, 4.2, z)
-    scene.add(lamp)
   }
-  const key = new THREE.SpotLight(0xffeaca, 90, 15, 0.94, 0.62)
-  key.position.set(0, 4.65, -10)
-  key.target = prints[0]
+  frame(2.78, front + 0.18, 0, 1.94, 2.91)
+  // The entrance projection mirrors the focused exhibit, including live updates.
+  frame(0, front + 0.28, 0, 2.16, 1.14)
+  const screen = prints.length - 1
+  prints[screen].parent!.position.y = 4.28
+  const key = new THREE.SpotLight(0xffeaca, 62, 15, 0.94, 0.62)
+  key.position.set(0.65, 4.6, -4.3)
+  key.target.position.set(0, 0, -5.5)
+  scene.add(key.target)
   key.castShadow = true
-  key.shadow.mapSize.set(1024, 1024)
+  key.shadow.mapSize.set(2048, 2048)
+  key.shadow.normalBias = 0.018
+  key.shadow.radius = 3
   key.shadow.bias = -0.0005
   scene.add(key)
 
   // Stream textures into fixed frames, releasing art as soon as a room is replaced.
-  const visitors = addVisitors(scene)
-  const css = renderer ? null : createCssRoom(prints, visitors)
+  const visitors = renderer ? loadVisitors(scene, () => { dirty = true }) : null
+  const css = renderer ? null : createCssRoom(prints)
   const canvas = renderer?.domElement ?? css!.renderer.domElement
   canvas.dataset.renderer = renderer ? 'webgl' : 'css'
   canvas.setAttribute('aria-hidden', 'true')
 
-  let generation = 0
+  let roomIndex = 0
+  const tickets = prints.map(() => 0)
+  const artwork = prints.map(() => '')
+  // Each wing has a distinct white balance and a numbered wayfinding sign.
+  const tones = [0xffdbad, 0xc1ddff, 0xffaa78, 0xffdfad, 0xb0ddd8]
+  const pathLights = new THREE.MeshBasicMaterial({ color: 0xffd292 })
+  for (const wall of [front, 5]) {
+    for (const side of [-1,1]) {
+      box(scene, pathLights, 1.02 * side, 1.55, wall + (wall === front ? 0.31 : -0.31), 0.024, 3.1, 0.045)
+    }
+  }
+  let currentSign = ''
   function hang(index: number) {
+    roomIndex = index
     const room = rooms[index]
-    const ticket = ++generation
-    prints.forEach((print, i) => {
-      print.parent!.visible = Boolean(room.films[i])
-    })
+    // Room lighting changes without replacing geometry or the shared HDR.
+    const warmth = tones[index % tones.length]
+    pathLights.color.set(warmth).multiplyScalar(2.2)
+    bounce.color.set(warmth)
+    key.color.set(warmth)
+    const next = rooms[(index + 1) % rooms.length]
+    const sign = rooms.length > 1 ? 'Next  ·  ' + next.title + '  ↑' : room.title
+    const exhibits = [...room.films]
+    exhibits[screen] = room.films[active] ?? room.films[0]
+    prints.forEach((print, i) => { print.parent!.visible = Boolean(exhibits[i]) })
     dirty = true
     if (css) {
-      css.hang(room)
+      css.hang(exhibits, sign)
       return
     }
-    if (label) {
-      scene.remove(label)
-      label.material.map?.dispose()
-      label.material.dispose()
-      label.geometry.dispose()
+    if (currentSign !== sign) {
+      currentSign = sign
+      if (label) {
+        scene.remove(label)
+        label.material.map?.dispose()
+        label.material.dispose()
+        label.geometry.dispose()
+      }
+      label = lettering(sign, 3.75)
+      label.position.copy(back)
+      scene.add(label)
     }
-    label = lettering(room.title, 6)
-    label.position.copy(back)
-    scene.add(label)
     prints.forEach((print, i) => {
-      const item = room.films[i]
+      const item = exhibits[i]
+      const signature = item ? [item.id, item.posterPath, i === screen ? item.backdrop : '', item.title].join('|') : ''
+      if (artwork[i] === signature) return
+      artwork[i] = signature
+      const ticket = ++tickets[i]
       const mat = print.material
       mat.map?.dispose()
       mat.map = mat.emissiveMap = null
@@ -240,11 +200,18 @@ export function createGallery(
       lights[i].color.set(0xffba84)
       if (!item) return
       const poster = tmdbImageUrl(item.posterPath, 'w500')
-      const image = i === 0 && item.backdrop ? tmdbImageUrl(item.backdrop, 'w1280') : poster
+      const image = i === screen && item.backdrop ? tmdbImageUrl(item.backdrop, 'w1280') : poster
       function show(texture: THREE.Texture) {
-        if (closed || ticket !== generation) return texture.dispose()
+        if (closed || ticket !== tickets[i]) return texture.dispose()
         texture.colorSpace = THREE.SRGBColorSpace
         texture.anisotropy = 4
+        if (i === screen && texture.image instanceof HTMLImageElement) {
+          // Center-crop portrait-only artwork to the projector's aspect ratio.
+          const aspect = texture.image.naturalWidth / texture.image.naturalHeight
+          const target = print.geometry.parameters.width / print.geometry.parameters.height
+          texture.repeat.set(Math.min(target / aspect, 1), Math.min(aspect / target, 1))
+          texture.offset.set((1 - texture.repeat.x) / 2, (1 - texture.repeat.y) / 2)
+        }
         mat.map = mat.emissiveMap = texture
         mat.color.set(0x777777)
         mat.emissive.set(0xffffff)
@@ -259,12 +226,12 @@ export function createGallery(
         }
       }
       // Artwork failures are local to one frame. Even a completely offline
-      // exhibition still has titles, walls, visitors and working controls.
+      // exhibition still has titles, walls and working controls.
       function titleCard() {
-        if (closed || ticket !== generation) return
+        if (closed || ticket !== tickets[i]) return
         const card = document.createElement('canvas')
-        card.width = i ? 400 : 800
-        card.height = i ? 600 : 400
+        card.width = i === screen ? 800 : 400
+        card.height = i === screen ? 400 : 600
         const ctx = card.getContext('2d')!
         ctx.fillStyle = '#24201c'
         ctx.fillRect(0, 0, card.width, card.height)
@@ -275,7 +242,7 @@ export function createGallery(
         show(new THREE.CanvasTexture(card))
       }
       loader.load(image, show, undefined, () => {
-        if (closed || ticket !== generation) return
+        if (closed || ticket !== tickets[i]) return
         if (image !== poster && item.posterPath) loader.load(poster, show, undefined, titleCard)
         else titleCard()
       })
@@ -337,7 +304,30 @@ export function createGallery(
   const position = camera.position
   function walk(distance: number) {
     position.x = clamp(position.x - Math.sin(yaw) * distance, -3.45, 3.45)
-    position.z = clamp(position.z - Math.cos(yaw) * distance, front + 2.4, 3.9)
+    const z = position.z - Math.cos(yaw) * distance
+    for (const x of [-2, 2]) {
+      const dx = position.x - x
+      const dz = z + 5.5
+      const radius = Math.hypot(dx, dz)
+      if (radius < 0.79 && radius > 0.001) {
+        position.x = x + dx / radius * 0.79
+        position.z = -5.5 + dz / radius * 0.79
+        dirty = true
+        return
+      }
+    }
+    const portal = rooms.length > 1 && Math.abs(position.x) < 1.04
+    if (portal && (z <= front + 0.65 || z >= 4.5)) {
+      const forward = z < 0
+      const index = (roomIndex + (forward ? 1 : -1) + rooms.length) % rooms.length
+      position.z = forward ? 3.5 : front + 1.65
+      active = 0
+      select(0)
+      hang(index)
+      entered(index)
+    } else {
+      position.z = clamp(z, front + 1, 4.1)
+    }
     dirty = true
   }
   function step(key: string) {
@@ -367,7 +357,8 @@ export function createGallery(
     // The room picker retains focus after native menus close. Keep the
     // arrows available to native form controls until the user enters the hall.
     if (event.target instanceof Element && event.target.closest('input,textarea,select,[contenteditable=true], [role=textbox]')) return
-    if (event.target !== document.body && !host.parentElement?.contains(event.target as Node)) return
+    const switchingView = event.target instanceof Element && event.target.closest('[aria-label="Discover view"]')
+    if (!switchingView && event.target !== document.body && !host.parentElement?.contains(event.target as Node)) return
     if (host.getBoundingClientRect().bottom < window.innerHeight / 2 || document.querySelector('dialog[open],[aria-modal="true"]')) return
     event.preventDefault()
     if (!event.repeat || reduced.matches) press(key, true)
@@ -379,7 +370,9 @@ export function createGallery(
   function hit() {
     ray.setFromCamera(point, camera)
     const found = ray.intersectObjects(prints.filter(print => print.parent!.visible), false)[0]
-    return found ? prints.indexOf(found.object as typeof prints[number]) : -1
+    if (!found) return -1
+    const index = prints.indexOf(found.object as typeof prints[number])
+    return index === screen ? active : index
   }
   let pointer: { x: number; y: number; id: number; moved: number } | null = null
   function grab(event: PointerEvent) {
@@ -405,10 +398,31 @@ export function createGallery(
     if (!tap) return
     const rect = canvas.getBoundingClientRect()
     point.set((event.clientX - rect.left) / rect.width * 2 - 1, 1 - (event.clientY - rect.top) / rect.height * 2)
+    if (rooms.length > 1) {
+      ray.setFromCamera(point, camera)
+      const direction = ray.ray.direction
+      const toFront = (front - position.z) / direction.z
+      const toRear = (5 - position.z) / direction.z
+      const distance = Math.max(toFront, toRear)
+      const x = position.x + direction.x * distance
+      const y = position.y + direction.y * distance
+      if (distance > 0 && Math.abs(x) < 1.1 && y > 0 && y < 3.1) {
+        const destination = (roomIndex + (toFront > 0 ? 1 : -1) + rooms.length) % rooms.length
+        rest()
+        active = yaw = tilt = 0
+        position.set(0, eye, 3)
+        camera.rotation.set(0, 0, 0)
+        select(0)
+        entered(destination)
+        hang(destination)
+        return
+      }
+    }
     const index = hit()
     if (index < 0) return
     active = index
     select(index)
+    hang(roomIndex)
     const target = prints[index].getWorldPosition(new THREE.Vector3()).sub(position)
     const angle = Math.atan2(-target.x, -target.z) - yaw
     yaw += Math.atan2(Math.sin(angle), Math.cos(angle))
@@ -450,10 +464,13 @@ export function createGallery(
   let elapsed = 0
   let lastAnimation = 0
   const paused = () => reduced.matches || document.documentElement.hasAttribute('data-motion-paused')
+  let samples = 0
+  let averageMs = 16
   let previous = performance.now()
   let frameId = 0
   function draw(now: number) {
     frameId = requestAnimationFrame(draw)
+    const frameTime = now - previous
     const dt = Math.min((now - previous) / 1000, 0.06)
     previous = now
     if (!visible || closed || document.hidden) return
@@ -464,12 +481,29 @@ export function createGallery(
       yaw += turn * dt
       walk(velocity * dt)
     }
-    const animate = !paused()
+    if (renderer && frameTime < 120 && !paused() && (held.size || pointer)) {
+      // Sample moving frames only. Paused tabs and the idle limiter aren't GPU work.
+      averageMs = averageMs * 0.92 + frameTime * 0.08
+      if (++samples >= 50) {
+        const ratio = renderer.getPixelRatio()
+        const ceiling = Math.min(window.devicePixelRatio, 1.5)
+        const desired = clamp(ratio + (averageMs > 28 ? -0.25 : averageMs < 19 ? 0.125 : 0), 0.75, ceiling)
+        if (Math.abs(desired - ratio) > 0.01) {
+          renderer.setPixelRatio(desired)
+          dirty = true
+        }
+        samples = 0
+      }
+    }
+    const animate = Boolean(visitors?.ready) && !paused()
     // Limit idle animation to 24 fps. Camera movement still draws every frame.
     if (!dirty && (!animate || now - lastAnimation < 1000 / 24)) return
     if (animate) elapsed += Math.min((now - lastAnimation) / 1000, 0.1)
     lastAnimation = now
-    for (const visitor of visitors) visitor.update(elapsed, camera)
+    if (animate && renderer) {
+      visitors?.update(elapsed, camera)
+      renderer.shadowMap.needsUpdate = true
+    }
     const smooth = reduced.matches ? 1 : 1 - Math.exp(-18 * dt)
     camera.rotation.y += (yaw - camera.rotation.y) * smooth
     camera.rotation.x += (tilt - camera.rotation.x) * smooth
@@ -483,11 +517,12 @@ export function createGallery(
       fallback()
       return
     }
-    point.set(0,0)
+    point.set(0, 0)
     const index = hit()
     if (index >= 0 && index !== active) {
       active = index
       select(index)
+      hang(roomIndex)
     }
   }
   host.append(canvas)
@@ -495,6 +530,17 @@ export function createGallery(
 
   return {
     press, step, toggleAudio,
+    updateRooms(updated) {
+      const previous = rooms[roomIndex]
+      const newRoom = updated.findIndex(room => room.title === previous.title)
+      rooms = updated
+      roomIndex = Math.max(0, newRoom)
+      // The physical slot stays in focus when the shelf is re-ranked.
+      if (newRoom < 0 || active >= rooms[roomIndex].films.length) active = 0
+      entered(roomIndex)
+      select(active)
+      hang(roomIndex)
+    },
     changeRoom(index) {
       rest()
       active = yaw = tilt = 0
@@ -513,6 +559,8 @@ export function createGallery(
         source.disconnect()
       }
       listener?.removeFromParent()
+      architecture?.()
+      visitors?.dispose()
       const materials = new Set<THREE.Material>()
       const geometries = new Set<THREE.BufferGeometry>()
       scene.traverse(object => {
@@ -526,9 +574,8 @@ export function createGallery(
         material.dispose()
       }
       geometries.forEach(geometry => geometry.dispose())
-      stone.dispose()
       key.shadow.dispose()
-      floor.dispose()
+
       renderer?.dispose()
       canvas.remove()
     },

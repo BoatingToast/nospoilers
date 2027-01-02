@@ -8,7 +8,7 @@ import { tmdbImageUrl } from '@/lib/utils'
 import { RadarShelf, PickFeedback } from '@/components/assistant/LumiTools'
 import type { Reply } from '@/components/assistant/picks'
 
-export default function LumiShelf() {
+export function useLumiFilms() {
   const { data } = useSession()
   const owner = data?.user.id
   const [result, setResult] = useState<{ owner: string; films: Reply['films'] }>()
@@ -38,16 +38,20 @@ export default function LumiShelf() {
       window.removeEventListener('lumi-taste-change', refresh)
     }
   }, [owner])
+  return { owner, films: result?.owner === owner ? result?.films : undefined }
+}
+
+export default function LumiShelf({ owner, films }: ReturnType<typeof useLumiFilms>) {
   if (!owner) return null
   const radar = <RadarShelf key={owner} owner={owner} />
-  if (result?.owner !== owner || !result.films?.length) return radar
+  if (!films?.length) return radar
   return (
   <>
     {radar}
     <section aria-label="Lumi picks">
       <h2 className="font-display text-3xl text-ns-text sm:text-4xl">Picked for you by Lumi</h2>
       <div className="mt-4 flex snap-x gap-3 overflow-x-auto pb-3">
-        {result.films.map(film => (
+        {films.map(film => (
           <div className="w-[185px] shrink-0 snap-start space-y-2" key={film.id}>
             <Link href={'/movie/' + film.id}
               className="group block rounded-xl">

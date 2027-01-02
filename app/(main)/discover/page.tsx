@@ -8,10 +8,8 @@ import {
   getHiddenGems,
   getMoviesByGenre,
 } from '@/services/tmdb'
-import LumiShelf from '@/components/discover/LumiShelf'
-import FamilyNight from '@/components/discover/FamilyNight'
 import DiscoverSection from '@/components/discover/DiscoverSection'
-import DiscoverFeatured from '@/components/discover/DiscoverFeatured'
+import DiscoverModes from '@/components/discover/DiscoverModes'
 import { permanentCollection, type GalleryFilm } from '@/components/discover/collection'
 import Button from '@/components/ui/Button'
 import EmptyState from '@/components/ui/EmptyState'
@@ -132,71 +130,81 @@ export default async function DiscoverPage() {
 
   const rooms = sections.map(section => ({
     title: section.title,
-    films: section.movies.slice(0, 9).map(galleryFilm),
+    films: section.movies.map(galleryFilm),
   }))
-  const rails = sections
+  const exhibitions = rooms.length ? rooms : permanentCollection
+  const rails = sections.length ? sections : permanentCollection.map(room => ({
+    title: room.title,
+    movies: room.films.map(film => ({
+      id: film.id, title: film.title, release_date: film.year,
+      poster_path: film.posterPath, backdrop_path: film.backdrop,
+    })),
+  }))
 
   return (
     <div data-public-page="" className="min-w-0 bg-[#090909] pb-20">
       <h1 className="sr-only">Discover movies</h1>
-      <DiscoverFeatured rooms={rooms.length ? rooms : permanentCollection} />
-      <div className="mx-auto w-[89%] max-w-[1500px]">
-        <div className="mt-5 sm:w-64 xl:hidden"><SearchModal enableShortcut={false} /></div>
-        <nav id="catalog" aria-label="Browse movies" className="scroll-mt-20 flex items-center gap-6 overflow-x-auto whitespace-nowrap py-6 text-sm font-semibold text-ns-muted sm:gap-9">
-          <Link href="#moods" className="py-2 text-white">By mood</Link>
-          {rails.map(section => (
-            <Link key={section.title} href={`#rail-${section.title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}
-              className="py-2 transition-colors hover:text-white">{section.title}</Link>
-          ))}
-          <Link href="/my-recommendations#tonight" className="py-2 text-white">For you ↗</Link>
-        </nav>
+      <DiscoverModes rooms={exhibitions} more={
+        <div className="mx-auto mt-14 w-[89%] max-w-[1500px]">
+          <div className="space-y-12 lg:space-y-20">
+            {rails.slice(1).map(section => <DiscoverSection key={section.title} {...section} />)}
+            {sections.length === 0 && (
+              <EmptyState
+                title="More movies could not load"
+                description="We could not reach the movie catalog. Try again, or search for a specific title."
+                action={<Button href="/discover">Try again</Button>}
+              />
+            )}
+          </div>
 
-        <div className="space-y-12 lg:space-y-20">
-          {rails.slice(0, 1).map(section => <DiscoverSection key={section.title} {...section} />)}
-          <section id="moods" className="scroll-mt-24" aria-labelledby="moods-title">
-            <h2 id="moods-title" className="font-display text-3xl sm:text-4xl">What fits tonight?</h2>
-            <div className="mt-5 flex flex-wrap gap-3">
-              {MOODS.map(({ label, query }) => (
-                <Link key={label} href={`/my-recommendations?${query}#tonight`}
-                  className="rounded-full bg-white/10 px-5 py-3 font-semibold text-white transition-colors hover:bg-white hover:text-black">
-                  {label}
-                </Link>
-              ))}
-            </div>
-          </section>
-          <LumiShelf />
-          {rails.slice(1, 3).map(section => <DiscoverSection key={section.title} {...section} />)}
-          <FamilyNight />
-          {rails.slice(3).map(section => <DiscoverSection key={section.title} {...section} />)}
-          {sections.length === 0 && (
-            <EmptyState
-              title="More movies could not load"
-              description="We could not reach the movie catalog. Try again, or search for a specific title."
-              action={<Button href="/discover">Try again</Button>}
-            />
-          )}
+          <div className="mt-16 grid gap-6 border-t border-white/15 pt-10 sm:grid-cols-2">
+            <Link href="/find" className="group">
+              <h2 className="font-display text-2xl">What was that movie? →</h2>
+              <p className="mt-2 text-ns-muted">Describe a scene to find the title.</p>
+            </Link>
+            <Link href="/blend" className="group">
+              <h2 className="font-display text-2xl">Film Blend →</h2>
+              <p className="mt-2 text-ns-muted">Find a movie that connects two favorites.</p>
+            </Link>
+          </div>
+          <p className="ns-reveal mt-14 max-w-2xl text-base leading-relaxed text-ns-muted lg:mt-20">
+            Looking for a personal starting point?{' '}
+            <Link
+              href="/movie-recommendations"
+              className="font-semibold text-ns-text underline decoration-ns-border-strong underline-offset-4 transition-colors hover:decoration-ns-text"
+            >
+              Learn how to find movie recommendations for your taste.
+            </Link>
+          </p>
         </div>
+      }>
+        <div className="mx-auto w-[89%] max-w-[1500px]">
+          <div className="mt-5 sm:w-64 xl:hidden"><SearchModal enableShortcut={false} /></div>
+          <nav id="catalog" aria-label="Browse movies" className="scroll-mt-20 flex items-center gap-6 overflow-x-auto whitespace-nowrap py-6 text-sm font-semibold text-ns-muted sm:gap-9">
+            <Link href="#moods" className="py-2 text-white">By mood</Link>
+            {rails.map(section => (
+              <Link key={section.title} href={`#rail-${section.title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}
+                className="py-2 transition-colors hover:text-white">{section.title}</Link>
+            ))}
+            <Link href="/my-recommendations#tonight" className="py-2 text-white">For you ↗</Link>
+          </nav>
 
-        <div className="mt-16 grid gap-6 border-t border-white/15 pt-10 sm:grid-cols-2">
-          <Link href="/find" className="group">
-            <h2 className="font-display text-2xl">What was that movie? →</h2>
-            <p className="mt-2 text-ns-muted">Describe a scene to find the title.</p>
-          </Link>
-          <Link href="/blend" className="group">
-            <h2 className="font-display text-2xl">Film Blend →</h2>
-            <p className="mt-2 text-ns-muted">Find a movie that connects two favorites.</p>
-          </Link>
+          <div className="space-y-12 lg:space-y-20">
+            {rails.slice(0, 1).map(section => <DiscoverSection key={section.title} {...section} />)}
+            <section id="moods" className="scroll-mt-24" aria-labelledby="moods-title">
+              <h2 id="moods-title" className="font-display text-3xl sm:text-4xl">What fits tonight?</h2>
+              <div className="mt-5 flex flex-wrap gap-3">
+                {MOODS.map(({ label, query }) => (
+                  <Link key={label} href={`/my-recommendations?${query}#tonight`}
+                    className="rounded-full bg-white/10 px-5 py-3 font-semibold text-white transition-colors hover:bg-white hover:text-black">
+                    {label}
+                  </Link>
+                ))}
+              </div>
+            </section>
+          </div>
         </div>
-        <p className="ns-reveal mt-14 max-w-2xl text-base leading-relaxed text-ns-muted lg:mt-20">
-          Looking for a personal starting point?{' '}
-          <Link
-            href="/movie-recommendations"
-            className="font-semibold text-ns-text underline decoration-ns-border-strong underline-offset-4 transition-colors hover:decoration-ns-text"
-          >
-            Learn how to find movie recommendations for your taste.
-          </Link>
-        </p>
-      </div>
+      </DiscoverModes>
     </div>
   )
 }
