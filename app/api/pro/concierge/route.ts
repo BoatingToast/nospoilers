@@ -4,7 +4,6 @@ import { authOptions } from '@/lib/auth'
 import { recordRequest } from '@/services/lumi-research'
 import { prisma } from '@/lib/db'
 import { label } from '@/lib/lumi'
-import { hasProAccess } from '@/lib/pro-access'
 import { aiConfigured, DEFAULT_AI_MODEL, requestOpenAI } from '@/lib/openai-responses'
 import { enforceRateLimit } from '@/lib/rate-limit'
 
@@ -27,7 +26,7 @@ interface ConciergeBody {
   }
 }
 
-const SYSTEM_INSTRUCTIONS = `You are Lumi, the NoSpoilers Pro cinema companion.
+const SYSTEM_INSTRUCTIONS = `You are Lumi, the NoSpoilers cinema companion.
 
 Your job is to reduce decision fatigue and make one confident, personalized movie-night recommendation. You can reason from mood, runtime, company, genre, craft preferences, the user's ratings, and explicitly supplied context.
 
@@ -58,10 +57,10 @@ function sanitizeMessages(messages: unknown): IncomingMessage[] | null {
 
 export async function GET() {
   const session = await getServerSession(authOptions)
-  if (!session?.user?.email || !hasProAccess(session.user.email)) {
+  if (!session?.user?.id) {
     return NextResponse.json(
-      { code: 'PRO_REQUIRED', message: 'NoSpoilers Pro preview access is required.' },
-      { status: 403, headers: { 'Cache-Control': 'private, no-store' } },
+      { code: 'LOGIN_REQUIRED', message: 'Sign in to use Lumi.' },
+      { status: 401, headers: { 'Cache-Control': 'private, no-store' } },
     )
   }
 
@@ -76,13 +75,13 @@ export async function GET() {
 
 export async function POST(request: Request) {
   const session = await getServerSession(authOptions)
-  if (!session?.user?.email || !hasProAccess(session.user.email)) {
+  if (!session?.user?.id) {
     return NextResponse.json(
       {
-        code: 'PRO_REQUIRED',
-        message: 'Live Lumi replies require NoSpoilers Pro access.',
+        code: 'LOGIN_REQUIRED',
+        message: 'Sign in to use Lumi.',
       },
-      { status: 403, headers: { 'Cache-Control': 'private, no-store' } },
+      { status: 401, headers: { 'Cache-Control': 'private, no-store' } },
     )
   }
 

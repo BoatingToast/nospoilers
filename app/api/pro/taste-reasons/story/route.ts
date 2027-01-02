@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { requireProMember } from '@/lib/pro-session'
+import { requireLumiMember } from '@/lib/lumi-session'
 import { getStoryText, type StoryMode } from '@/services/taste-reasons'
 
 export const runtime = 'nodejs'
@@ -9,7 +9,7 @@ const PRIVATE = { 'Cache-Control': 'private, no-store' }
 // GET /api/pro/taste-reasons/story?ids=1,2,3&mode=safe|standard[&demo=1]
 // Premise text for the current picks. Blind mode never requests this.
 export async function GET(request: Request) {
-  const member = await requireProMember()
+  const member = await requireLumiMember()
   if ('denied' in member) return member.denied
 
   const params = new URL(request.url).searchParams

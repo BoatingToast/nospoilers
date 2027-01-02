@@ -8,7 +8,7 @@ import { getProTool } from '@/components/pro/pro-tools'
 import ProCommandCenter from '@/components/pro/ProCommandCenter'
 import ProFeatureShell from '@/components/pro/ProFeatureShell'
 import ProPreview from '@/components/pro/ProPreview'
-import WhyDidILoveThat from '@/components/pro/taste/WhyDidILoveThat'
+import { OpenTasteLab } from '@/components/assistant/Lumi'
 
 type Props = {
   params: Promise<{ feature: string }>
@@ -21,23 +21,24 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 }
 
 export default async function ProFeaturePage({ params, searchParams }: Props) {
-  const tool = getProTool((await params).feature)
+  const { feature } = await params
+  const tool = getProTool(feature)
+  if (feature === 'lumi') redirect('/?lumi=chat')
+  if (feature === 'taste-lab' && (await searchParams).demo === '1') redirect('/?lumi=demo')
   if (!tool) notFound()
 
   const session = await getServerSession(authOptions)
   if (!session?.user?.id || !hasProAccess(session.user.email)) redirect(`/pro/access?feature=${tool.slug}`)
 
-  const mode = tool.slug === 'identity' ? 'forge' : tool.slug === 'lumi' ? 'lumi' : tool.slug === 'spoiler-field' ? 'shield' : null
+  const mode = tool.slug === 'identity' ? 'forge' : tool.slug === 'spoiler-field' ? 'shield' : null
   if (mode) return <ProFeatureShell key={tool.slug} tool={tool}><ProCommandCenter mode={mode} userId={session.user.id} /></ProFeatureShell>
 
   if (tool.slug === 'taste-lab') {
-    // The labeled fixture mode runs on sample ratings and reads nothing of the member's.
-    const demo = (await searchParams).demo === '1'
-    const data = demo ? null : await getProPreviewData(session.user.id)
+    const data = await getProPreviewData(session.user.id)
     return (
       <ProFeatureShell key={tool.slug} tool={tool}>
-        <WhyDidILoveThat userId={session.user.id} demo={demo} />
-        {data && <ProPreview data={data} activeTab="taste" />}
+        <OpenTasteLab />
+        <ProPreview data={data} activeTab="taste" />
       </ProFeatureShell>
     )
   }

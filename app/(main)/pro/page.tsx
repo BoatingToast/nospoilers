@@ -6,7 +6,7 @@ import ProLobby from '@/components/pro/ProLobby'
 
 export const metadata = publicPageMetadata({
   title: 'Pro Lobby — Your Personal Movie Night',
-  description: 'Find your next film, chat with Lumi, plan a double feature, and explore your movie taste in the NoSpoilers Pro lobby.',
+  description: 'Find your next film, plan a double feature, and explore your movie taste in the NoSpoilers Pro lobby.',
   path: '/pro',
 })
 

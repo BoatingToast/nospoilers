@@ -3,7 +3,6 @@ import { authOptions } from '@/lib/auth'
 import { cleanBrief, describe, extractTastes, mergeTastes, refine, tastes, validTaste, type Brief } from '@/lib/lumi'
 import { enforceRateLimit } from '@/lib/rate-limit'
 import { aiConfigured, DEFAULT_AI_MODEL, requestOpenAI } from '@/lib/openai-responses'
-import { hasProAccess } from '@/lib/pro-access'
 import { recordRequest } from '@/services/lumi-research'
 import { runAgent } from '@/services/lumi-agent'
 import { isAccountRequest } from '@/lib/lumi-agent'
@@ -39,7 +38,7 @@ export async function POST(request: Request) {
   const prior = cleanBrief(body.brief)
   const seen = Array.isArray(body.seen) ? body.seen.filter(Number.isSafeInteger).slice(-120) : []
   const movie = Number.isSafeInteger(body.movie) && body.movie > 0 && body.movie <= 2147483647 ? body.movie : undefined
-  const live = hasProAccess(session.user.email) && aiConfigured()
+  const live = aiConfigured()
   const discover = body.discover === true
   const agent = !discover && isAccountRequest(text) && !/^use my ratings$/i.test(text)
   if (!discover && text) {

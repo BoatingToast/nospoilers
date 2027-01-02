@@ -63,7 +63,7 @@ test.beforeEach(async ({ page, context, baseURL }) => {
 })
 
 test('two viewers with the same ratings get different picks for stated reasons', async ({ page }) => {
-  await gotoHydrated(page, '/pro/taste-lab?demo=1')
+  await gotoHydrated(page, '/pro?lumi=demo')
   await expect(page.getByRole('heading', { name: 'Why did I love that?' })).toBeVisible()
   await expect(page.getByText('Fixture mode: sample ratings, not yours')).toBeVisible()
   await expect(page.getByText('Built-in wording: live AI is not configured')).toBeVisible()
@@ -91,7 +91,7 @@ test('two viewers with the same ratings get different picks for stated reasons',
 })
 
 test('corrections rerank immediately and temporary changes stay temporary', async ({ page }) => {
-  await gotoHydrated(page, '/pro/taste-lab?demo=1')
+  await gotoHydrated(page, '/pro?lumi=demo')
   await confirmFilms(page)
   await answerAs(page, MAYA)
   const before = await pickTitles(page)
@@ -122,7 +122,7 @@ test('corrections rerank immediately and temporary changes stay temporary', asyn
 })
 
 test('spoiler mode controls what a pick reveals and the layout fits the screen', async ({ page }) => {
-  await gotoHydrated(page, '/pro/taste-lab?demo=1')
+  await gotoHydrated(page, '/pro?lumi=demo')
   await confirmFilms(page)
   await answerAs(page, JONAH)
 

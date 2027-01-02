@@ -11,10 +11,11 @@ import ProWaitlistForm from '@/components/pro/ProWaitlistForm'
 
 export const metadata = publicPageMetadata({ title: 'Get Pro Access', description: 'Join the founding list for NoSpoilers Pro.', path: '/pro/access' })
 
-const INCLUDED = ['All seven Pro experiences', 'Future Pro features included', 'Spoiler-free discovery, always']
+const INCLUDED = ['All Pro experiences', 'Future Pro features included', 'Spoiler-free discovery, always']
 
 export default async function ProAccessPage({ searchParams }: { searchParams: Promise<{ feature?: string }> }) {
   const session = await getServerSession(authOptions)
+  if ((await searchParams).feature === 'lumi') redirect('/?lumi=chat')
   const tool = getProTool((await searchParams).feature ?? '')
   if (session?.user?.id && hasProAccess(session.user.email)) redirect(tool ? `/pro/${tool.slug}` : '/pro')
   const callbackUrl = tool ? `/pro/${tool.slug}` : '/pro'

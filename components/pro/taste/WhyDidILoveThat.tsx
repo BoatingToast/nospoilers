@@ -102,7 +102,7 @@ function tweakLabel(tweak: TasteTweak): string {
   return tweak.direction === 1 ? FACET_COPY[tweak.facet].more : FACET_COPY[tweak.facet].less
 }
 
-export default function WhyDidILoveThat({ userId, demo }: { userId: string; demo: boolean }) {
+export default function WhyDidILoveThat({ userId, demo, onDemo }: { userId: string; demo: boolean; onDemo: () => void }) {
   const [boot, setBoot] = useState<Boot | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [stage, setStage] = useState<Stage>('films')
@@ -525,7 +525,7 @@ export default function WhyDidILoveThat({ userId, demo }: { userId: string; demo
         {header}
         <div className="mt-6 rounded-3xl bg-ns-surface p-6 sm:p-8">
           <p className="text-base text-ns-danger" role="alert">{loadError}</p>
-          <Button href="/pro/taste-lab?demo=1" variant="secondary" className="mt-4 bg-ns-surface-2 hover:bg-ns-surface-3">
+          <Button onClick={onDemo} variant="secondary" className="mt-4 bg-ns-surface-2 hover:bg-ns-surface-3">
             Explore with sample ratings <ArrowRightIcon size={15} />
           </Button>
         </div>
@@ -538,7 +538,7 @@ export default function WhyDidILoveThat({ userId, demo }: { userId: string; demo
       <section aria-label="Why did I love that?" className="mb-10 lg:mb-14" aria-busy="true">
         {header}
         <p className="mt-6 text-base text-ns-muted">Reading your ratings…</p>
-        <div className="mt-5 grid grid-cols-3 gap-3 sm:grid-cols-4 lg:grid-cols-8">
+        <div className="mt-5 grid grid-cols-3 gap-3 sm:grid-cols-4 lg:grid-cols-4">
           {Array.from({ length: 8 }).map((_, index) => <Skeleton key={index} className="aspect-[2/3] rounded-xl" />)}
         </div>
       </section>
@@ -560,7 +560,7 @@ export default function WhyDidILoveThat({ userId, demo }: { userId: string; demo
           </p>
           <div className="mt-6 flex flex-wrap gap-3">
             <Button href="/ratings">Rate films <ArrowRightIcon size={15} /></Button>
-            <Button href="/pro/taste-lab?demo=1" variant="outline">Explore with sample ratings</Button>
+            <Button onClick={onDemo} variant="outline">Explore with sample ratings</Button>
           </div>
         </div>
       </section>
@@ -627,7 +627,7 @@ export default function WhyDidILoveThat({ userId, demo }: { userId: string; demo
           <p className="mt-2 max-w-2xl text-base leading-relaxed text-ns-muted">
             These are films you rated highly. Questions only use the ones you confirm, so you are never asked to compare something you have half forgotten.
           </p>
-          <ul className="mt-6 grid grid-cols-3 gap-x-3 gap-y-5 sm:grid-cols-4 sm:gap-x-4 lg:grid-cols-8">
+          <ul className="mt-6 grid grid-cols-3 gap-x-3 gap-y-5 sm:grid-cols-4 sm:gap-x-4 lg:grid-cols-4">
             {liked.map(film => {
               const selected = state.confirmedIds.includes(film.tmdbId)
               return (
@@ -783,7 +783,10 @@ export default function WhyDidILoveThat({ userId, demo }: { userId: string; demo
             {lastChange && (
               <div className="mt-5 lg:hidden">
                 <ChangePanel key={lastChange.cause + lastChange.change.overlap} cause={lastChange.cause} change={lastChange.change} />
-                <a href="#taste-picks" className="mt-2 inline-flex min-h-11 items-center gap-1.5 text-sm font-semibold text-ns-secondary-readable">
+                <a href="#taste-picks" onClick={event => {
+                  event.preventDefault()
+                  document.getElementById('taste-picks')?.scrollIntoView({ block: 'nearest' })
+                }} className="mt-2 inline-flex min-h-11 items-center gap-1.5 text-sm font-semibold text-ns-secondary-readable">
                   See your picks <ArrowRightIcon size={15} className="rotate-90" />
                 </a>
               </div>

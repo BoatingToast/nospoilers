@@ -24,7 +24,7 @@ test('Lumi keeps picks across pages and can clear the chat', async ({ page }) =>
 
 test('Lumi keeps context for a follow-up in live chat', async ({ page }) => {
   await page.route('**/api/auth/session', route => route.fulfill({ json: {
-    user: { id: 'lumi-test', hasProAccess: true }, expires: '2099-01-01T00:00:00.000Z',
+    user: { id: 'lumi-test', hasProAccess: false }, expires: '2099-01-01T00:00:00.000Z',
   } }))
   await page.route('**/api/pro/concierge', route => {
     const { messages } = route.request().postDataJSON()
@@ -169,4 +169,26 @@ test('daily tracking and filmmaker research are separate explicit choices', asyn
   await withdraw.click()
   await expect(page.getByRole('button', { name: 'Opt in to research' })).toBeVisible()
   expect(enrolled).toBe(false)
+})
+
+test('Taste Twin stays inside the large Lumi widget and preserves the draft', async ({ page }) => {
+  await mockSignedOutSession(page)
+  await gotoHydrated(page, '/pro')
+  await page.getByRole('button', { name: /Ask Lumi/ }).click()
+  const panel = page.getByRole('dialog', { name: /assistant/ })
+  const field = panel.getByRole('textbox', { name: 'Message Lumi' })
+  await field.fill('After dinner')
+  await panel.getByRole('button', { name: 'Taste Twin' }).click()
+  await expect(panel.getByText(/Sample watchlist/)).toBeVisible()
+  const bounds = await panel.boundingBox()
+  const viewport = page.viewportSize()!
+  expect(bounds!.width).toBeGreaterThanOrEqual(Math.min(700, viewport.width - 34))
+  expect(bounds!.height).toBeGreaterThanOrEqual(Math.min(800, viewport.height - 52))
+  await panel.getByRole('slider').fill('60')
+  await expect(panel.getByText(/No eligible films/)).toBeVisible()
+  await panel.getByRole('slider').fill('120')
+  await expect(panel.getByRole('link', { name: /↗/ })).toBeVisible()
+  await panel.getByRole('button', { name: /Back to chat|← Chat/ }).click()
+  await expect(field).toHaveValue('After dinner')
+  await expect(page).toHaveURL(/\/pro$/)
 })

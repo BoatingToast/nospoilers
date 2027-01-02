@@ -1,13 +1,12 @@
 'use client'
 
 import { LumiResearch } from './LumiResearch'
-import Link from 'next/link'
 import { useEffect, useState } from 'react'
 import { label, validTaste } from '@/lib/lumi'
 
 const chip = 'rounded-full border border-ns-border px-3 py-1.5 text-xs font-medium hover:border-ns-secondary disabled:opacity-50'
 
-export function TasteMemory({ changes }: { changes: string[] }) {
+export function TasteMemory({ changes, onReview }: { changes: string[]; onReview: () => void }) {
   const [saved, setSaved] = useState<string[]>([])
   const [open, setOpen] = useState(false)
   const [research, setResearch] = useState(false)
@@ -74,7 +73,7 @@ export function TasteMemory({ changes }: { changes: string[] }) {
         </div>
         <p>Tell me “I love sci-fi” or “less horror” to add a preference.</p>
         {!research && <LumiResearch />}
-        <Link className="underline" href="/pro/taste-lab">Review Taste Lab</Link>
+        <button className="underline" onClick={onReview}>Review Taste Lab</button>
       </div>}
       {error && <p role="alert">{error}</p>}
     </div>
