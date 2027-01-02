@@ -3,7 +3,6 @@
 import Link from 'next/link'
 import { useEffect, useRef, useState } from 'react'
 import { ArrowRightIcon, ChevronIcon } from '@/components/icons'
-import PosterImage from './PosterImage'
 import type { GalleryRoom } from './collection'
 import type { GalleryControls } from './gallery'
 import styles from './Cinema.module.css'
@@ -19,9 +18,10 @@ export default function DiscoverFeatured({ rooms }: { rooms: GalleryRoom[] }) {
   const stage = useRef<HTMLElement>(null)
   const mount = useRef<HTMLDivElement>(null)
   const controls = useRef<GalleryControls | null>(null)
+  const currentRoom = useRef(0)
   const [roomIndex, setRoomIndex] = useState(0)
   const [selected, select] = useState(0)
-  const [view, setView] = useState<'loading' | 'walking' | 'list'>('loading')
+  const [view, setView] = useState<'loading' | 'walking' | 'error'>('loading')
   const [sound, setSound] = useState(false)
   const room = rooms[roomIndex] ?? rooms[0]
   const film = room.films[selected] ?? room.films[0]
@@ -30,18 +30,31 @@ export default function DiscoverFeatured({ rooms }: { rooms: GalleryRoom[] }) {
     const host = mount.current
     if (!host) return
     let disposed = false
-    const fallback = () => {
-      if (disposed) return
-      controls.current?.dispose()
-      controls.current = null
-      setSound(false)
-      setView('list')
+    // A lost graphics context should preserve the current exhibition and
+    // the ability to walk. Rebuild in CSS and restore the current room.
+    function start(software: boolean) {
+      import('./gallery').then(({ createGallery }) => {
+        if (disposed || !host) return
+        const recover = () => {
+          if (disposed) return
+          controls.current?.dispose()
+          controls.current = null
+          setSound(false)
+          if (!software) start(true)
+          else setView('error')
+        }
+        try {
+          const api = createGallery(host, rooms, select, recover, software)
+          controls.current = api
+          if (currentRoom.current) api.changeRoom(currentRoom.current)
+          setView('walking')
+        } catch (error) {
+          console.error('Film museum setup failed', error)
+          recover()
+        }
+      }).catch(() => { if (!disposed) setView('error') })
     }
-    import('./gallery').then(({ createGallery }) => {
-      if (disposed) return
-      controls.current = createGallery(host, rooms, select, fallback)
-      setView('walking')
-    }).catch(fallback)
+    start(false)
     return () => {
       disposed = true
       controls.current?.dispose()
@@ -50,10 +63,11 @@ export default function DiscoverFeatured({ rooms }: { rooms: GalleryRoom[] }) {
   }, [rooms])
 
   function changeRoom(index: number) {
+    currentRoom.current = index
     setRoomIndex(index)
     select(0)
     controls.current?.changeRoom(index)
-    if (controls.current) mount.current?.focus({ preventScroll: true })
+    mount.current?.focus({ preventScroll: true })
   }
 
   return (
@@ -103,6 +117,7 @@ export default function DiscoverFeatured({ rooms }: { rooms: GalleryRoom[] }) {
                 event.currentTarget.setPointerCapture(event.pointerId)
                 controls.current?.press(key, true)
               }}
+              onPointerUp={() => controls.current?.press(key, false)}
               onPointerCancel={() => controls.current?.press(key, false)}
               onLostPointerCapture={() => controls.current?.press(key, false)}
               onClick={event => {
@@ -113,12 +128,10 @@ export default function DiscoverFeatured({ rooms }: { rooms: GalleryRoom[] }) {
           ))}
         </div>
       ) : (
-        <div className={styles.collection} role="group" aria-label="Exhibited movies">
-          {room.films.map(item => (
-            <Link prefetch={false} key={item.id} href={`/movie/${item.id}`} aria-label={item.title}>
-              <PosterImage path={item.posterPath} sizes="200px" />
-            </Link>
-          ))}
+        <div className={styles.loading} role="status">
+          {view === 'loading' ? 'Entering the museum…' : (
+            <button type="button" onClick={() => window.location.reload()}>Reload film museum ↻</button>
+          )}
         </div>
       )}
       <div className={styles.caption}>
@@ -129,7 +142,7 @@ export default function DiscoverFeatured({ rooms }: { rooms: GalleryRoom[] }) {
         <Link href={`/movie/${film.id}`}>View movie <ArrowRightIcon size={16} /></Link>
       </div>
       <div className={styles.guide}>
-        {view === 'walking' && <span>Arrow keys to walk · Drag to look</span>}
+        {view === 'walking' && <span>↑ ↓ Walk · ← → Turn · Drag to look</span>}
         <Link href="/my-recommendations#tonight">Pick for tonight ↗</Link>
       </div>
     </section>
