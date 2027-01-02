@@ -1,157 +1,136 @@
 'use client'
 
-import Image from 'next/image'
 import Link from 'next/link'
 import { useEffect, useRef, useState } from 'react'
-import { ArrowRightIcon, StarIcon } from '@/components/icons'
-import { tmdbImageUrl } from '@/lib/utils'
+import { ArrowRightIcon, ChevronIcon } from '@/components/icons'
 import PosterImage from './PosterImage'
+import type { GalleryRoom } from './collection'
+import type { GalleryControls } from './gallery'
 import styles from './Cinema.module.css'
 
-export interface FeaturedFilm {
-  id: number
-  title: string
-  posterPath: string | null
-  backdrop: string | null
-  genres: string[]
-  year: string
-  rating: string | null
-}
+const arrows = [
+  ['ArrowUp', 'up', 'Walk forward'],
+  ['ArrowLeft', 'left', 'Turn left'],
+  ['ArrowDown', 'down', 'Walk backward'],
+  ['ArrowRight', 'right', 'Turn right'],
+] as const
 
-export default function DiscoverFeatured({ films }: { films: FeaturedFilm[] }) {
-  const [index, setIndex] = useState(0)
-  const [playing, setPlaying] = useState(true)
-  const [inView, setInView] = useState(false)
-  const [holding, setHolding] = useState(false)
-  const [canAnimate, setCanAnimate] = useState(false)
+export default function DiscoverFeatured({ rooms }: { rooms: GalleryRoom[] }) {
   const stage = useRef<HTMLElement>(null)
-  const start = useRef<number | null>(null)
-  const dragged = useRef(false)
-  const count = films.length
-  const film = films[index] ?? films[0]
+  const mount = useRef<HTMLDivElement>(null)
+  const controls = useRef<GalleryControls | null>(null)
+  const [roomIndex, setRoomIndex] = useState(0)
+  const [selected, select] = useState(0)
+  const [view, setView] = useState<'loading' | 'walking' | 'list'>('loading')
+  const [sound, setSound] = useState(false)
+  const room = rooms[roomIndex] ?? rooms[0]
+  const film = room.films[selected] ?? room.films[0]
 
   useEffect(() => {
-    setCanAnimate(document.documentElement.dataset.motion === 'on')
-    const observer = new IntersectionObserver(([entry]) => setInView(entry.isIntersecting), { threshold: 0.4 })
-    if (stage.current) observer.observe(stage.current)
-    return () => observer.disconnect()
-  }, [])
+    const host = mount.current
+    if (!host) return
+    let disposed = false
+    const fallback = () => {
+      if (disposed) return
+      controls.current?.dispose()
+      controls.current = null
+      setSound(false)
+      setView('list')
+    }
+    import('./gallery').then(({ createGallery }) => {
+      if (disposed) return
+      controls.current = createGallery(host, rooms, select, fallback)
+      setView('walking')
+    }).catch(fallback)
+    return () => {
+      disposed = true
+      controls.current?.dispose()
+      controls.current = null
+    }
+  }, [rooms])
 
-  useEffect(() => {
-    if (!canAnimate || !playing || !inView || holding || count < 2) return
-    const timer = window.setInterval(() => {
-      if (document.hidden || document.documentElement.dataset.motionPaused) return
-      setIndex(current => (current + 1) % count)
-    }, 7000)
-    return () => window.clearInterval(timer)
-  }, [canAnimate, playing, inView, holding, count, index])
-
-  function step(direction: number) {
-    setIndex(current => (current + direction + count) % count)
+  function changeRoom(index: number) {
+    setRoomIndex(index)
+    select(0)
+    controls.current?.changeRoom(index)
+    if (controls.current) mount.current?.focus({ preventScroll: true })
   }
 
-  if (!film) return null
   return (
-    <section ref={stage} className={styles.stage} aria-labelledby="featured-film-title"
-      onMouseEnter={() => setHolding(true)} onMouseLeave={() => setHolding(false)}
-      onFocusCapture={() => setHolding(true)} onBlurCapture={() => setHolding(false)}
-      onKeyDown={event => {
-        if (event.key === 'ArrowLeft') step(-1)
-        if (event.key === 'ArrowRight') step(1)
-      }}
-      onPointerMove={event => {
-        if (event.pointerType !== 'mouse' || !canAnimate || document.documentElement.dataset.motionPaused) return
-        const rect = event.currentTarget.getBoundingClientRect()
-        const x = (event.clientX - rect.left) / rect.width - 0.5
-        const y = (event.clientY - rect.top) / rect.height - 0.5
-        event.currentTarget.style.setProperty('--dx', x * 24 + 'px')
-        event.currentTarget.style.setProperty('--dy', y * 18 + 'px')
-      }}
-    >
-      {films.map((item, i) => {
-        // Keep only neighboring backdrops mounted to limit image downloads.
-        const distance = Math.abs(index - i)
-        if (distance > 1 && distance < count - 1) return null
-        const path = item.backdrop || item.posterPath
-        return path && (
-          <div key={item.id} className={styles.scene} data-active={index === i} aria-hidden>
-            <Image src={tmdbImageUrl(path, item.backdrop ? 'w1280' : 'w500')} alt="" fill
-              sizes="100vw" preload={i === 0} className={item.backdrop ? 'object-cover' : 'scale-125 object-cover blur-3xl'} />
-          </div>
-        )
-      })}
-      <div className={styles.interior}>
-        <div className={styles.copy}>
-          <p className="text-xs font-bold uppercase tracking-[.24em] text-white/80">In the spotlight</p>
-          <div aria-live="polite" aria-atomic="true">
-            <h2 id="featured-film-title" className="font-display">{film.title}</h2>
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm font-medium text-white/85">
-              <span>{film.year}</span>
-              {film.rating && <span className="flex items-center gap-1.5"><StarIcon size={15} className="text-amber-300" />{film.rating}</span>}
-              <span>{film.genres.join(' · ')}</span>
-            </div>
-          </div>
-          <div className={styles.actions}>
-            <Link href={`/movie/${film.id}`}>View movie <ArrowRightIcon size={17} /></Link>
-            <Link href="/my-recommendations#tonight">Pick for tonight</Link>
+    <section ref={stage} className={styles.gallery} aria-label="Walkable film museum">
+      <div ref={mount} className={styles.viewport} tabIndex={view === 'walking' ? 0 : -1}
+        aria-label="Use the arrow keys to walk and turn. Drag to look around. Select a poster to inspect it." />
+      <div className={styles.header}>
+        <div>
+          <p className={styles.label}>Film museum</p>
+          <div className={styles.picker}>
+            <select aria-label="Choose gallery" value={roomIndex} disabled={view === 'loading'} onChange={event => changeRoom(Number(event.target.value))}>
+              {rooms.map((item, i) => <option key={item.title} value={i}>{item.title}</option>)}
+            </select>
+            <ChevronIcon direction="down" size={18} />
           </div>
         </div>
-        <div className={styles.orbit} role="group" aria-label="Featured films"
-          onDragStart={event => event.preventDefault()}
-          onPointerDown={event => {
-            start.current = event.clientX
-            dragged.current = false
-            const target = event.target instanceof Element ? event.target.closest('a,button') : null
-            const capture = target ?? event.currentTarget
-            capture.setPointerCapture(event.pointerId)
-          }}
-          onPointerCancel={() => { start.current = null }}
-          onPointerUp={event => {
-            if (start.current === null) return
-            const distance = event.clientX - start.current
-            start.current = null
-            if (Math.abs(distance) > 36) {
-              dragged.current = true
-              step(distance < 0 ? 1 : -1)
-            }
-          }}
-          onClickCapture={event => {
-            if (dragged.current && event.detail) {
-              event.preventDefault()
-              event.stopPropagation()
-              dragged.current = false
-            }
-          }}
-        >
-          {films.map((item, i) => {
-            const offset = (i - index + count) % count
-            const slot = offset > count / 2 ? offset - count : offset
-            const art = <PosterImage path={item.posterPath} size="w500" sizes="(max-width: 700px) 43vw, 25vw" preload={i === 0} />
-            return (
-              <div key={item.id} data-slot={slot} aria-hidden={Math.abs(slot) > 1} className={styles.poster}>
-                {slot === 0
-                  ? <Link href={`/movie/${item.id}`} aria-label={`View ${item.title}`}>{art}</Link>
-                  : <button type="button" tabIndex={Math.abs(slot) > 1 ? -1 : 0} aria-label={`Show ${item.title}`} onClick={() => setIndex(i)}>{art}</button>}
-              </div>
-            )
-          })}
-        </div>
-        {count > 1 && (
-          <div className={styles.controls}>
-            <button onClick={() => step(-1)} aria-label="Previous featured movie"><ArrowRightIcon size={18} className="rotate-180" /></button>
-            <div className="flex items-center">
-              {films.map((item, i) => (
-                <button key={item.id} aria-pressed={index === i} aria-label={`Select ${item.title}`} onClick={() => setIndex(i)}><span /></button>
-              ))}
-            </div>
-            <button onClick={() => step(1)} aria-label="Next featured movie"><ArrowRightIcon size={18} /></button>
-            {canAnimate && <button onClick={() => setPlaying(!playing)} aria-label={playing ? 'Pause featured films' : 'Play featured films'}>
-              <svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor" aria-hidden>
-                <path d={playing ? 'M3 2h3v10H3zM8 2h3v10H8z' : 'M3 1l10 6-10 6z'} />
+        <div className={styles.tools}>
+          <a href="#catalog" onClick={() => {
+            if (document.fullscreenElement) void document.exitFullscreen()
+          }}>Browse list ↓</a>
+          {view === 'walking' && <>
+            <button type="button" aria-label="Spatial ambience" aria-pressed={sound}
+              onClick={() => setSound(controls.current?.toggleAudio() ?? false)}>
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden>
+                <path d="M3 9h4l5-4v14l-5-4H3z" />
+                <path d={sound ? 'M16 8q4 4 0 8M19 5q7 7 0 14' : 'M16 9l6 6m0-6-6 6'} />
               </svg>
-            </button>}
-          </div>
-        )}
+            </button>
+            {typeof document !== 'undefined' && document.fullscreenEnabled &&
+              <button type="button" aria-label="Toggle fullscreen" onClick={() => {
+                if (document.fullscreenElement) void document.exitFullscreen()
+                else void stage.current?.requestFullscreen()
+              }}>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden>
+                  <path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6" />
+                </svg>
+              </button>}
+          </>}
+        </div>
+      </div>
+      {view === 'walking' ? (
+        <div className={styles.pad} role="group" aria-label="Walk through gallery">
+          {arrows.map(([key, direction, label]) => (
+            <button key={key} type="button" aria-label={label}
+              onPointerDown={event => {
+                if (event.button !== 0) return
+                event.currentTarget.setPointerCapture(event.pointerId)
+                controls.current?.press(key, true)
+              }}
+              onPointerCancel={() => controls.current?.press(key, false)}
+              onLostPointerCapture={() => controls.current?.press(key, false)}
+              onClick={event => {
+                if (!event.detail) controls.current?.step(key)
+              }}>
+              <ChevronIcon direction={direction} size={20} />
+            </button>
+          ))}
+        </div>
+      ) : (
+        <div className={styles.collection} role="group" aria-label="Exhibited movies">
+          {room.films.map(item => (
+            <Link prefetch={false} key={item.id} href={`/movie/${item.id}`} aria-label={item.title}>
+              <PosterImage path={item.posterPath} sizes="200px" />
+            </Link>
+          ))}
+        </div>
+      )}
+      <div className={styles.caption}>
+        <div aria-live="polite" aria-atomic="true">
+          <p className={styles.label}>{[film.year, ...film.genres, film.rating && '★ ' + film.rating].filter(Boolean).join('   ·   ')}</p>
+          <h2 className="font-display">{film.title}</h2>
+        </div>
+        <Link href={`/movie/${film.id}`}>View movie <ArrowRightIcon size={16} /></Link>
+      </div>
+      <div className={styles.guide}>
+        {view === 'walking' && <span>Arrow keys to walk · Drag to look</span>}
+        <Link href="/my-recommendations#tonight">Pick for tonight ↗</Link>
       </div>
     </section>
   )
