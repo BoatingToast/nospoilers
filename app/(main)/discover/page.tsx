@@ -8,6 +8,7 @@ import {
   getHiddenGems,
   getMoviesByGenre,
 } from '@/services/tmdb'
+import LumiShelf from '@/components/discover/LumiShelf'
 import FamilyNight from '@/components/discover/FamilyNight'
 import DiscoverSection from '@/components/discover/DiscoverSection'
 import DiscoverFeatured, { type FeaturedFilm } from '@/components/discover/DiscoverFeatured'
@@ -159,6 +160,7 @@ export default async function DiscoverPage() {
           </div>
 
           <div className="mt-12 space-y-12 lg:mt-16 lg:space-y-16">
+            <LumiShelf />
             <FamilyNight />
             {rails.map(section => (
               <DiscoverSection key={section.title} {...section} />

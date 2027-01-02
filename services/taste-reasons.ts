@@ -92,7 +92,7 @@ export function getFixtureBootstrap(): TasteBootstrap {
 
 // ─── Member data ──────────────────────────────────────────────────────────────
 
-async function loadRatedFilms(userId: string): Promise<RatedFilm[]> {
+export async function loadRatedFilms(userId: string): Promise<RatedFilm[]> {
   const rows = await prisma.movieRating.findMany({
     where: { userId },
     orderBy: [{ score: 'desc' }, { updatedAt: 'desc' }],
@@ -192,7 +192,7 @@ async function loadCandidates(userId: string, rated: RatedFilm[]): Promise<Taste
   })
 }
 
-async function loadSaved(userId: string): Promise<{ saved: SavedTasteProfile | null; storage: 'ready' | 'unavailable' }> {
+export async function loadSaved(userId: string): Promise<{ saved: SavedTasteProfile | null; storage: 'ready' | 'unavailable' }> {
   try {
     const row = await prisma.tasteReasonProfile.findUnique({ where: { userId } })
     if (!row) return { saved: null, storage: 'ready' }

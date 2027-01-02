@@ -218,7 +218,12 @@ migrations, CI also upgrades a database built from the PR base. Both databases
 must match the Prisma schema. The backend and audience suites use separate
 databases. Playwright runs against the production build with local TMDb fixtures.
 
-To enable production delivery after a successful push to `main`:
+Vercel Git builds for production on `main` run `scripts/deploy-lumi.mjs` after the Next.js build.
+It applies the Lumi migration when it is the only outstanding migration, using
+`MIGRATION_DATABASE_URL` if available or the production `DATABASE_URL`. The health
+probe checks both Lumi tables. Preview builds skip this step.
+
+To switch to GitHub Actions production delivery after a successful push to `main`:
 
 1. In the GitHub `production` environment, add secrets `VERCEL_TOKEN` and
    `MIGRATION_DATABASE_URL` (the direct PostgreSQL connection for the same

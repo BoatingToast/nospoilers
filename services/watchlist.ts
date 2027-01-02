@@ -41,9 +41,7 @@ export async function addToWatchlist(
     },
   })
 
-  await logActivity(userId, 'added_to_watchlist', { movieTitle: movie.title, status })
-  await awardXP(userId, 5, 'added_to_watchlist', { movieTitle: movie.title })
-  await checkAndUpdateAchievements(userId, 'added_to_watchlist')
+  await recordWatchlistAddition(userId, movie.title, status)
 
   return toData(item)
 }
@@ -104,9 +102,7 @@ export async function updateWatchlistItem(
 
   // Now run side-effects that depend on the new DB state
   if (nextStatus === 'watched' && existing.status !== 'watched') {
-    await awardXP(userId, 25, 'watched_movie', { movieTitle: existing.title ?? item.title })
-    await checkAndUpdateAchievements(userId, 'watched_movie')
-    await logActivity(userId, 'watched_movie', { movieTitle: existing.title ?? item.title, tmdbId })
+    await recordMovieWatched(userId, tmdbId, existing.title ?? item.title)
   }
 
   return toData(item)
@@ -191,4 +187,16 @@ function toData(item: {
     voteAverage: item.voteAverage,
     genreIds:    item.genreIds,
   }
+}
+
+export async function recordWatchlistAddition(userId: string, title: string, status: WatchStatus) {
+  await logActivity(userId, 'added_to_watchlist', { movieTitle: title, status })
+  await awardXP(userId, 5, 'added_to_watchlist', { movieTitle: title })
+  await checkAndUpdateAchievements(userId, 'added_to_watchlist')
+}
+
+export async function recordMovieWatched(userId: string, tmdbId: number, title: string) {
+  await awardXP(userId, 25, 'watched_movie', { movieTitle: title })
+  await checkAndUpdateAchievements(userId, 'watched_movie')
+  await logActivity(userId, 'watched_movie', { movieTitle: title, tmdbId })
 }

@@ -6,8 +6,12 @@ import { usePathname } from 'next/navigation'
 import { useSession } from 'next-auth/react'
 import { ArrowRightIcon, CloseIcon, TrashIcon } from '@/components/icons'
 import { pick, similarMovies, type Reply } from './picks'
+import { TasteMemory } from './TasteMemory'
+import { isAccountRequest, type Proposal } from '@/lib/lumi-agent'
+import { extractTastes, refine, type Brief } from '@/lib/lumi'
 
-type Message = Reply & { role: 'user' | 'assistant' }
+type PersonalReply = Reply & { brief?: Brief; changes?: string[]; anchorId?: number; proposal?: Proposal; links?: { title: string; href: string }[] }
+type Message = PersonalReply & { role: 'user' | 'assistant' }
 type ProContext = { avatarName: string; silhouette: string; energy: string; watchProgress: number }
 const Conversation = createContext<((context?: ProContext) => ReactNode) | null>(null)
 
@@ -94,6 +98,32 @@ export default function Lumi({ children }: { children: ReactNode }) {
     requestAnimationFrame(() => launcher.current?.focus())
   }
 
+  async function decide(proposal: Proposal, action: 'confirm' | 'cancel') {
+    if (!ready || busy) return
+    setBusy(true)
+    const controller = new AbortController()
+    request.current = controller
+    try {
+      const response = await fetch('/api/lumi/confirm', {
+        method: 'POST', signal: controller.signal, headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: proposal.id, action }),
+      })
+      const result = await response.json()
+      if (controller.signal.aborted) return
+      setMessages(previous => [...previous, {
+        role: 'assistant', content: result.content, changes: [],
+        links: result.href ? [{ title: 'View changes', href: result.href }] : [],
+      }])
+      if (response.ok && action === 'confirm') window.dispatchEvent(new Event('lumi-taste-change'))
+    } catch {
+      if (!controller.signal.aborted) setMessages(previous => [...previous, {
+        role: 'assistant', content: 'I couldn’t verify the result. Check the destination before trying again.', changes: [],
+      }])
+    } finally {
+      if (!controller.signal.aborted) setBusy(false)
+    }
+  }
+
   async function send(text: string, context?: ProContext) {
     const content = text.trim()
     if (!ready || busy || !content) return
@@ -106,13 +136,42 @@ export default function Lumi({ children }: { children: ReactNode }) {
     request.current = controller
     const signal = controller.signal
     const seen = messages.flatMap(message => message.films?.map(film => film.id) ?? [])
-    let reply: Reply
+    const last = messages.slice().reverse().find(message => message.brief)
+    const account = !!owner && isAccountRequest(content)
+    const previous = messages.slice().reverse().find(message => message.films?.length)?.films?.map(film => film.id)
+    const explaining = !account && /^(why|how did you|what made you)/i.test(content) && last?.films?.length
+    const followUp = /^(another|more options|try again|something else|too serious|too slow|lighter|shorter|faster|less |more )/i.test(content)
+    const fresh = /^(start over|reset|new search|use my ratings|pick for tonight|more like this|my watchlist)/i.test(content)
+    const prior = fresh ? undefined : last?.brief
+    const movie = currentMovie && (account || /more like this|pac(e|ing)|slow|drag/i.test(content))
+      ? Number(currentMovie) : !account && prior && !/watch\s?list/i.test(content) ? last?.anchorId : undefined
+    let reply: PersonalReply
     try {
       const tool = /^(find a movie:|use my ratings|more like |similar to )/i.test(content)
-      if (currentMovie && content === 'More like this') {
+      const generalChat = live && /^(who |explain |tell me about|what is |how does |can you explain)/i.test(content)
+      const personal = owner && !generalChat && !/^(find a movie:|more like (?!this)|similar to )/i.test(content) &&
+        (!live || fresh || movie || prior || followUp || /watch\s?list|double feature|recommend|what should i watch|i (love|hate|prefer)|remember|too (slow|serious)|under \d/i.test(content))
+      if (explaining && last?.films) {
+        reply = {
+          content: last.films.map(film => film.title + ' — ' + film.detail).join('\n\n'),
+          changes: [],
+        }
+      } else if (account || personal) {
+        const response = await fetch('/api/lumi', {
+          method: 'POST', signal, headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text: content, movie, previous, seen: fresh ? [] : seen, brief: prior }),
+        })
+        if (response.ok) reply = await response.json()
+        else if (response.status === 429) reply = { content: 'Please wait a minute before asking for more picks.' }
+        else reply = { content: 'I couldn’t load your personal picks. Please try again.' }
+      } else if (currentMovie && content === 'More like this') {
         reply = await similarMovies(Number(currentMovie), 'this movie', seen, signal)
       } else if (!live || tool) {
-        reply = await pick(content, seen, signal)
+        const brief = refine(prior ?? { tastes: [] }, content)
+        const requestText = tool ? content : [
+          content, ...brief.tastes.filter(key => !key.startsWith('-')), brief.limit && 'under ' + brief.limit + ' min',
+        ].filter(Boolean).join(' ')
+        reply = { ...await pick(requestText, seen, signal), brief: tool ? undefined : brief }
       } else {
         const response = await fetch('/api/pro/concierge', {
           method: 'POST', signal, headers: { 'Content-Type': 'application/json' },
@@ -136,34 +195,59 @@ export default function Lumi({ children }: { children: ReactNode }) {
 
   const prompts = ['Pick for tonight', 'Something cozy', 'Double feature']
   if (currentMovie) prompts.unshift('More like this')
-  if (owner) prompts.push('Use my ratings')
+  if (owner) {
+    prompts.unshift('My watchlist', 'My stats', 'My ratings', 'My collections', 'My recommendations', 'My notifications', 'What can you do?')
+    if (currentMovie) prompts.unshift('Add this to my watchlist', 'Mark this watched', 'Check the pacing')
+  }
+  const latest = ready ? messages.at(-1) : undefined
+  const changes = latest?.changes ?? (latest?.role === 'assistant' ? extractTastes(messages.at(-2)?.content ?? '') : [])
+  if (latest?.brief && owner && !latest.proposal) prompts.unshift('Too serious', 'Too slow', 'Start over')
+  if (owner && latest?.films?.length && !latest.proposal) {
+    prompts.unshift('Add #1 to my watchlist', 'Save these to a new collection called Movie night')
+  }
   const chat = (context?: ProContext) => (
     <>
       <div ref={log} role="log" aria-label="Conversation with Lumi" className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-5 text-sm leading-relaxed">
         <div className="rounded-2xl rounded-tl-sm bg-ns-surface-2 px-4 py-3">
-          I’m Lumi. Tell me a mood or try “More like Arrival” for a spoiler-free pick.
+          {owner ? 'Try “Find three movies under two hours from my watchlist and make a collection called Friday”. You’ll review changes here.' : 'Tell me a mood or try “More like Arrival” for a spoiler-free pick.'}
           {live && !full && <Link href="/pro/lumi" onClick={() => setOpen(false)} className="mt-2 block font-semibold text-ns-secondary-readable">Open full chat →</Link>}
         </div>
         {ready && messages.map((message, index) => (
           <div key={index} className={message.role === 'user' ? 'ml-auto w-fit max-w-[88%] rounded-2xl rounded-br-sm bg-ns-secondary px-4 py-3 text-ns-secondary-foreground' : 'space-y-2'}>
             <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{message.content}</p>
-            {message.films?.map(film => (
+            {message.films?.map((film, position) => (
               <Link key={film.id} href={`/movie/${film.id}`} onClick={() => setOpen(false)} className="flex items-center justify-between gap-2 rounded-xl border border-ns-border bg-ns-surface-2 p-3 hover:border-ns-secondary">
-                <span><strong>{film.title}</strong> {film.year || ''}
+                <span>{owner && (message.films?.length ?? 0) > 1 && <span className="mr-2 text-xs text-ns-muted">#{position + 1}</span>}<strong>{film.title}</strong> {film.year || ''}
                   {film.detail && <span className="block text-xs leading-5 text-ns-muted">{film.detail}</span>}
                 </span>
                 <ArrowRightIcon size={16} className="shrink-0 text-ns-secondary-readable" />
               </Link>
             ))}
+            {message.links?.map(link => <Link key={link.href} className="block font-medium underline" href={link.href}
+              onClick={() => setOpen(false)}>{link.title} →</Link>)}
+            {owner && message.proposal && <div className="space-y-2 rounded-2xl border border-ns-secondary p-3">
+              <strong className="block [overflow-wrap:anywhere]">{message.proposal.summary}</strong>
+              {index === messages.length - 1 ? <>
+                <p className="text-xs text-ns-muted">Preview expires in 10 minutes.</p>
+                <div className="flex gap-2">
+                  <button disabled={busy} onClick={() => void decide(message.proposal!, 'confirm')}
+                    className="rounded-xl bg-ns-secondary px-4 py-2 font-semibold text-ns-secondary-foreground">Confirm change</button>
+                  <button disabled={busy} onClick={() => void decide(message.proposal!, 'cancel')}
+                    className="rounded-xl border border-ns-border px-4 py-2">Cancel</button>
+                </div>
+              </> : <span className="text-xs text-ns-muted">Past preview</span>}
+            </div>}
           </div>
         ))}
         {busy && <p role="status" className="text-ns-secondary-readable">Lumi is thinking…</p>}
       </div>
       <div className="space-y-3 border-t border-ns-border p-4">
-        <div className="flex flex-wrap gap-2">
+        {visible && ready && owner && <TasteMemory key={owner} changes={changes} />}
+        <div className="flex gap-2 overflow-x-auto whitespace-nowrap pb-1">
           {prompts.map(prompt => (
             <button key={prompt} disabled={!ready || busy} onClick={() => void send(prompt, context)} className="rounded-full bg-ns-surface-2 px-3 py-2 text-xs font-semibold hover:bg-ns-surface-3 disabled:opacity-50">{prompt}</button>
           ))}
+          {full && messages.length > 0 && <button disabled={busy} className="px-2 text-xs" onClick={() => setMessages([])}>Clear conversation</button>}
           <button disabled={busy || !ready} onClick={() => { setDraft('Find a movie: '); input.current?.focus() }} className="rounded-full bg-ns-surface-2 px-3 py-2 text-xs font-semibold hover:bg-ns-surface-3">Find a movie</button>
         </div>
         <form onSubmit={event => { event.preventDefault(); void send(draft, context) }} className="flex items-center rounded-2xl bg-ns-bg p-1.5 ring-1 ring-ns-border focus-within:ring-ns-secondary-readable">

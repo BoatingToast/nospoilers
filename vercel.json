@@ -1,5 +1,6 @@
 {
   "framework": "nextjs",
+  "buildCommand": "npm run build && node scripts/deploy-lumi.mjs",
   "crons": [
     {
       "path": "/api/cron/cleanup-movie-uploads",
