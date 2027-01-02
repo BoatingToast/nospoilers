@@ -34,6 +34,7 @@ export type NotificationType =
   | 'review_reply'
   | 'achievement'
   | 'dna_evolved'
+  | 'lumi_radar'
   | 'recs_refreshed'
   | 'friend_activity'
   | 'mention'
@@ -121,6 +122,13 @@ export function resolveNotification(
           : 'Your Movie DNA has been updated.',
         link:  `/dashboard`,
         icon:  'dna',
+      }
+    case 'lumi_radar':
+      return {
+        title: 'Lumi Radar',
+        body: String(metadata.count) + (metadata.count === 1 ? ' new match' : ' new matches') + ' for ' + String(metadata.filter),
+        link: '/discover#lumi-radar',
+        icon: 'recs',
       }
     case 'recs_refreshed':
       return {

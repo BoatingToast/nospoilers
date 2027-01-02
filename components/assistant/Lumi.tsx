@@ -6,6 +6,7 @@ import { usePathname } from 'next/navigation'
 import { useSession } from 'next-auth/react'
 import { ArrowRightIcon, CloseIcon, TrashIcon } from '@/components/icons'
 import { pick, similarMovies, type Reply } from './picks'
+import { PickFeedback, TrackPicks } from './LumiTools'
 import { TasteMemory } from './TasteMemory'
 import { isAccountRequest, type Proposal } from '@/lib/lumi-agent'
 import { extractTastes, refine, type Brief } from '@/lib/lumi'
@@ -137,6 +138,7 @@ export default function Lumi({ children }: { children: ReactNode }) {
     const signal = controller.signal
     const seen = messages.flatMap(message => message.films?.map(film => film.id) ?? [])
     const last = messages.slice().reverse().find(message => message.brief)
+    const tracking = !!owner && /\b(?:notify me|let me know|track (?:this|daily)|keep (?:an eye out|looking)|every (?:day|morning)|daily (?:alert|picks?|matches)|alert me)\b/i.test(content)
     const account = !!owner && isAccountRequest(content)
     const previous = messages.slice().reverse().find(message => message.films?.length)?.films?.map(film => film.id)
     const explaining = !account && /^(why|how did you|what made you)/i.test(content) && last?.films?.length
@@ -151,17 +153,25 @@ export default function Lumi({ children }: { children: ReactNode }) {
       const generalChat = live && /^(who |explain |tell me about|what is |how does |can you explain)/i.test(content)
       const personal = owner && !generalChat && !/^(find a movie:|more like (?!this)|similar to )/i.test(content) &&
         (!live || fresh || movie || prior || followUp || /watch\s?list|double feature|recommend|what should i watch|i (love|hate|prefer)|remember|too (slow|serious)|under \d/i.test(content))
-      if (explaining && last?.films) {
+      if (tracking && last?.brief && /^(?:track (?:this|daily)|keep (?:an eye out|looking)|notify me|alert me|let me know)(?: daily| about (?:these|this)| when (?:there are )?more(?: match(?:es)?)?)?[!.]?$/i.test(content)) {
+        reply = {
+          content: 'Review your search below. Choose Track daily to turn on alerts.',
+          brief: last.brief, films: [], changes: [],
+        }
+      } else if (explaining && last?.films) {
         reply = {
           content: last.films.map(film => film.title + ' — ' + film.detail).join('\n\n'),
           changes: [],
         }
-      } else if (account || personal) {
+      } else if (tracking || account || personal) {
         const response = await fetch('/api/lumi', {
           method: 'POST', signal, headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ text: content, movie, previous, seen: fresh ? [] : seen, brief: prior }),
         })
-        if (response.ok) reply = await response.json()
+        if (response.ok) {
+          reply = await response.json()
+          if (tracking && reply.brief && !reply.proposal) reply.content += '\nReview the search and choose Track daily to start alerts.'
+        }
         else if (response.status === 429) reply = { content: 'Please wait a minute before asking for more picks.' }
         else reply = { content: 'I couldn’t load your personal picks. Please try again.' }
       } else if (currentMovie && content === 'More like this') {
@@ -216,13 +226,18 @@ export default function Lumi({ children }: { children: ReactNode }) {
           <div key={index} className={message.role === 'user' ? 'ml-auto w-fit max-w-[88%] rounded-2xl rounded-br-sm bg-ns-secondary px-4 py-3 text-ns-secondary-foreground' : 'space-y-2'}>
             <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{message.content}</p>
             {message.films?.map((film, position) => (
-              <Link key={film.id} href={`/movie/${film.id}`} onClick={() => setOpen(false)} className="flex items-center justify-between gap-2 rounded-xl border border-ns-border bg-ns-surface-2 p-3 hover:border-ns-secondary">
-                <span>{owner && (message.films?.length ?? 0) > 1 && <span className="mr-2 text-xs text-ns-muted">#{position + 1}</span>}<strong>{film.title}</strong> {film.year || ''}
-                  {film.detail && <span className="block text-xs leading-5 text-ns-muted">{film.detail}</span>}
-                </span>
-                <ArrowRightIcon size={16} className="shrink-0 text-ns-secondary-readable" />
-              </Link>
+              <div key={film.id} className="space-y-1.5">
+                <Link href={`/movie/${film.id}`} onClick={() => setOpen(false)} className="flex items-center justify-between gap-2 rounded-xl border border-ns-border bg-ns-surface-2 p-3 hover:border-ns-secondary">
+                  <span>{owner && (message.films?.length ?? 0) > 1 && <span className="mr-2 text-xs text-ns-muted">#{position + 1}</span>}<strong>{film.title}</strong> {film.year || ''}
+                    {film.detail && <span className="block text-xs leading-5 text-ns-muted">{film.detail}</span>}
+                  </span>
+                  <ArrowRightIcon size={16} className="shrink-0 text-ns-secondary-readable" />
+                </Link>
+                {owner && message.brief && !message.proposal && <PickFeedback id={film.id} title={film.title} />}
+              </div>
             ))}
+            {owner && index === messages.length - 1 && message.brief && !message.anchorId && !message.proposal && message.films &&
+              <TrackPicks brief={message.brief} seen={messages.flatMap(entry => entry.films?.map(film => film.id) ?? [])} />}
             {message.links?.map(link => <Link key={link.href} className="block font-medium underline" href={link.href}
               onClick={() => setOpen(false)}>{link.title} →</Link>)}
             {owner && message.proposal && <div className="space-y-2 rounded-2xl border border-ns-secondary p-3">

@@ -112,6 +112,8 @@ model User {
   // Taste Lab: saved reasons behind the member's ratings
   tasteReasonProfile TasteReasonProfile?
   lumiMemory LumiMemory?
+  lumiRadars LumiRadar[]
+  lumiSignals LumiSignal[]
   lumiProposal LumiProposal?
   // Progress-scoped Where Was I? answers. Story progress remains owned by
   // WatchlistItem / Plot Passport; only derived answers are cached here.
@@ -307,7 +309,35 @@ model LumiProposal {
   @@index([expiresAt])
 }
 
+model LumiRadar {
+  id         String    @id @default(cuid())
+  userId     String
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  filter     String
+  seen       Int[]     @default([])
+  matches    Json      @default("[]")
+  paused     Boolean   @default(false)
+  nextCheck  DateTime
+  checkedAt  DateTime?
+  updatedAt  DateTime  @updatedAt
+
+  @@unique([userId, filter])
+  @@index([paused, nextCheck])
+}
+
+// One contribution per member and controlled signal. No transcript, title or movie ID.
+model LumiSignal {
+  userId String
+  user   User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  key    String
+  lastAt DateTime @default(now())
+
+  @@id([userId, key])
+  @@index([lastAt, key])
+}
+
 model LumiMemory {
+  researchSince DateTime?
   userId String @id
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
   preferences String[] @default([])
@@ -411,6 +441,7 @@ model TasteProfile {
 }
 
 model Recommendation {
+  genreIds    Int[]    @default([])
   id          String   @id @default(cuid())
   userId      String
   user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)

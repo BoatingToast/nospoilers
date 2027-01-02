@@ -1,3 +1,5 @@
+import { tastes } from '@/lib/lumi'
+import { deriveFacets } from '@/lib/taste/catalog'
 import { prisma } from '@/lib/db'
 import {
   isCandidateAllowed,
@@ -44,7 +46,15 @@ const GENRE_IDS: Record<string, number> = {
   mystery: 9648, romance: 10749, 'sci-fi': 878, thriller: 53, war: 10752, western: 37,
 }
 
+export function tasteEvidence(movie: MovieFacts, facets: ReturnType<typeof deriveFacets>['facets'], preference: string) {
+  const target = tastes[preference.replace(/^-/, '') as keyof typeof tastes]
+  if (typeof target === 'number') return Number(movie.genreIds.includes(target))
+  if (target === 'score') return Number(movie.keywords?.some(k => /^(orchestral|orchestra|film score|soundtrack|classical music)$/.test(k)))
+  return facets[target]
+}
+
 export interface TasteContext {
+  savedTastes?: string[]
   userId: string
   evidence: TasteEvidence[]
   /** Watched, rated, saved or already answered: never recommend again. */
@@ -143,6 +153,7 @@ export async function loadTasteContext(userId: string): Promise<TasteContext | n
     prisma.user.findUnique({
       where: { id: userId },
       select: {
+        lumiMemory: { select: { preferences: true } },
         preferences: { select: { genres: true } },
         onboardingMovies: { select: listing, orderBy: { addedAt: 'asc' } },
         topFiveMovies: { select: listing, orderBy: { position: 'asc' } },
@@ -158,7 +169,7 @@ export async function loadTasteContext(userId: string): Promise<TasteContext | n
         },
         spoilerZoneMemberships: { select: { tmdbId: true } },
         recFeedback: {
-          select: { feedback: true, recommendation: { select: { tmdbId: true, title: true, posterPath: true, releaseDate: true } } },
+          select: { feedback: true, recommendation: { select: listing } },
           orderBy: { createdAt: 'desc' },
         },
       },
@@ -183,8 +194,9 @@ export async function loadTasteContext(userId: string): Promise<TasteContext | n
       : { movie: facts(item, { genreIds: item.genreIds }), kind: 'rating', weight: Math.max(-1, Math.min(1, (item.rating * 10 - 62) / 28)), rating: item.rating * 10 })
   }
   for (const { feedback, recommendation } of user.recFeedback) {
-    if (feedback === 'liked') evidence.set(recommendation.tmdbId, { movie: facts(recommendation), kind: 'liked-pick', weight: 0.8 })
-    if (feedback === 'not_interested') evidence.set(recommendation.tmdbId, { movie: facts(recommendation), kind: 'disliked-pick', weight: -0.6 })
+    const movie = facts(recommendation, { genreIds: recommendation.genreIds })
+    if (feedback === 'liked') evidence.set(recommendation.tmdbId, { movie, kind: 'liked-pick', weight: 0.8 })
+    if (feedback === 'not_interested') evidence.set(recommendation.tmdbId, { movie, kind: 'disliked-pick', weight: -0.6 })
   }
   const favorites = [...user.topFiveMovies, ...user.onboardingMovies]
   for (const movie of favorites) {
@@ -216,6 +228,7 @@ export async function loadTasteContext(userId: string): Promise<TasteContext | n
 
   return {
     userId,
+    savedTastes: user.lumiMemory?.preferences ?? [],
     ranker,
     evidence: [...evidence.values()],
     excludedIds: new Set([
@@ -252,8 +265,16 @@ function graphPicks(graph: FilmGraph, evidence: TasteEvidence[], skip: Set<numbe
 export async function expandEvidence(context: TasteContext, maxLoved = MAX_LOVED_ANCHORS) {
   const graph = await getFilmGraph()
   const byStrength = [...context.evidence].sort((a, b) => Math.abs(b.weight) - Math.abs(a.weight))
-  const loved = byStrength.filter(item => item.weight > 0.2).slice(0, maxLoved)
-  const disliked = byStrength.filter(item => item.weight < -0.4).slice(0, Math.min(MAX_DISLIKED_ANCHORS, maxLoved))
+  // Reserve an anchor for recent explicit feedback, even when there are
+  // already enough favorites to fill every metadata request.
+  const selectAnchors = (positive: boolean, limit: number) => {
+    const recent = context.evidence.find(item => item.kind === (positive ? 'liked-pick' : 'disliked-pick'))
+    const chosen = byStrength.filter(item => positive ? item.weight > 0.2 : item.weight < -0.4).slice(0, limit)
+    if (recent && limit > 1 && !chosen.includes(recent)) chosen[limit - 1] = recent
+    return chosen
+  }
+  const loved = selectAnchors(true, maxLoved)
+  const disliked = selectAnchors(false, Math.min(MAX_DISLIKED_ANCHORS, maxLoved))
   const anchors = [...loved, ...disliked]
   // The graph needs no requests of its own, so every rating can contribute.
   const picks = graphPicks(graph, byStrength, new Set([...context.excludedIds, ...context.evidence.map(item => item.movie.id)]),
@@ -286,7 +307,7 @@ export async function expandEvidence(context: TasteContext, maxLoved = MAX_LOVED
 
 /** One person's score for one film, with their preferences and mood applied. */
 export function scoreForContext(
-  context: Pick<TasteContext, 'preferences' | 'ranker'>,
+  context: Pick<TasteContext, 'preferences' | 'ranker' | 'savedTastes'>,
   model: TasteModel,
   movie: MovieFacts,
   options: { mood?: RecommendationMood; allowClassics?: boolean } = {},
@@ -303,7 +324,15 @@ export function scoreForContext(
   // counts for more than a slider set once during onboarding.
   const standing = Math.max(-35, adjust())
   const tonight = options.mood ? Math.max(-35, adjust(options.mood)) - standing : 0
-  const shipped = adjustScore(score, standing / 18 + tonight / 8)
+  let memory = 0
+  if (context.savedTastes?.length) {
+    const facets = deriveFacets({ ...movie, keywords: movie.keywords ?? [] }).facets
+    for (const key of context.savedTastes) {
+      memory += (key.startsWith('-') ? -1 : 1) * tasteEvidence(movie, facets, key)
+    }
+  }
+  // Bound the total effect so saved labels cannot overwhelm strong rating evidence.
+  const shipped = adjustScore(score, standing / 18 + tonight / 8 + Math.max(-0.85, Math.min(0.85, memory * 0.45)))
   return {
     movie, vibe, shippedValue: shipped.value,
     score: {

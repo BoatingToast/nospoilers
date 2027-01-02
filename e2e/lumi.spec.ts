@@ -119,3 +119,54 @@ test('Lumi previews an account write and sends only the confirmed proposal ID', 
   await expect(confirm).toHaveCount(0)
   await expect(page.getByRole('link', { name: /View changes/ })).toHaveAttribute('href', '/watchlist')
 })
+
+test('daily tracking and filmmaker research are separate explicit choices', async ({ page }) => {
+  await mockMemberSession(page)
+  let enrolled = false
+  let tracked = false
+  const feedback: unknown[] = []
+  await page.route('**/api/lumi/memory', route => route.fulfill({ json: [] }))
+  await page.route('**/api/lumi/research', route => {
+    if (route.request().method() === 'POST') enrolled = route.request().postDataJSON().enabled
+    return route.fulfill({ json: { since: enrolled ? '2027-01-01' : null, labels: [] } })
+  })
+  await page.route('**/api/lumi', route => route.fulfill({ json: {
+    content: 'My picks for you', brief: { tastes: ['sci-fi'], limit: 150 },
+    films: [{ id: 603, title: 'The Matrix', year: 1999 }],
+  } }))
+  await page.route('**/api/lumi/radar', route => {
+    const body = route.request().postDataJSON()
+    expect(body).toEqual({ action: 'save', brief: { tastes: ['sci-fi'], limit: 150 }, seen: [603] })
+    tracked = true
+    return route.fulfill({ json: { state: 'saved' } })
+  })
+  await page.route('**/api/lumi/feedback', route => {
+    feedback.push(route.request().postDataJSON())
+    return route.fulfill({ json: { feedback: 'liked' } })
+  })
+  await gotoHydrated(page, '/pro')
+  await page.getByRole('button', { name: /Ask Lumi/ }).click()
+  const field = page.getByRole('textbox', { name: 'Message Lumi' })
+  await field.fill('Give me sci-fi under 150 minutes')
+  await field.press('Enter')
+  await page.getByRole('button', { name: 'More like this', exact: true }).click()
+  await expect(page.getByRole('button', { name: /More like this/, pressed: true })).toBeVisible()
+  expect(feedback).toEqual([{ id: 603, like: true }])
+  expect(tracked).toBe(false)
+  await field.fill('Track this daily')
+  await field.press('Enter')
+  await expect(page.getByText(/Review your search below/)).toBeVisible()
+  expect(tracked).toBe(false)
+  await page.getByRole('button', { name: 'Track daily' }).click()
+  await expect(page.getByRole('link', { name: /Tracking daily/ })).toHaveAttribute('href', '/discover#lumi-radar')
+  expect(tracked).toBe(true)
+  expect(enrolled).toBe(false)
+  await page.getByRole('button', { name: /Taste memory/ }).click()
+  await page.getByRole('button', { name: 'Opt in to research' }).click()
+  const withdraw = page.getByRole('button', { name: 'Stop sharing and delete my labels' })
+  await expect(withdraw).toBeVisible()
+  expect(enrolled).toBe(true)
+  await withdraw.click()
+  await expect(page.getByRole('button', { name: 'Opt in to research' })).toBeVisible()
+  expect(enrolled).toBe(false)
+})

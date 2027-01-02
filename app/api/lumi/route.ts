@@ -1,9 +1,10 @@
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
-import { describe, extractTastes, mergeTastes, refine, tastes, validTaste, type Brief } from '@/lib/lumi'
+import { cleanBrief, describe, extractTastes, mergeTastes, refine, tastes, validTaste, type Brief } from '@/lib/lumi'
 import { enforceRateLimit } from '@/lib/rate-limit'
 import { aiConfigured, DEFAULT_AI_MODEL, requestOpenAI } from '@/lib/openai-responses'
 import { hasProAccess } from '@/lib/pro-access'
+import { recordRequest } from '@/services/lumi-research'
 import { runAgent } from '@/services/lumi-agent'
 import { isAccountRequest } from '@/lib/lumi-agent'
 import { lumiPicks, pacingCheck } from '@/services/lumi'
@@ -26,6 +27,7 @@ async function interpret(text: string, prior: Brief) {
 }
 
 export async function POST(request: Request) {
+  const at = new Date()
   const session = await getServerSession(authOptions)
   const userId = session?.user.id
   if (!userId) return new Response(null, { status: 401 })
@@ -34,18 +36,15 @@ export async function POST(request: Request) {
   const body = await request.json().catch(() => null)
   if (typeof body?.text !== 'string' || body.text.length > 900) return new Response(null, { status: 400 })
   const text = body.text.trim()
-  const raw = body.brief ?? {}
-  const prior: Brief = {
-    tastes: Array.isArray(raw.tastes) ? mergeTastes([], raw.tastes.slice(0, 60)) : [],
-    limit: Number.isInteger(raw.limit) && raw.limit > 0 ? raw.limit : undefined,
-    count: [1, 2, 3].includes(raw.count) ? raw.count : undefined,
-    watchlist: raw.watchlist === true,
-  }
+  const prior = cleanBrief(body.brief)
   const seen = Array.isArray(body.seen) ? body.seen.filter(Number.isSafeInteger).slice(-120) : []
   const movie = Number.isSafeInteger(body.movie) && body.movie > 0 && body.movie <= 2147483647 ? body.movie : undefined
   const live = hasProAccess(session.user.email) && aiConfigured()
   const discover = body.discover === true
   const agent = !discover && isAccountRequest(text) && !/^use my ratings$/i.test(text)
+  if (!discover && text) {
+    await recordRequest(userId, text, at).catch(() => console.warn('[lumi] research unavailable'))
+  }
   if (movie && !agent && /pac(e|ing)|slow|drag/i.test(text)) return Response.json(await pacingCheck(userId, movie))
   const brief: Brief = discover ? { tastes: [] } : refine(prior, text)
   if (agent && /(?:outside|beyond|ignore|off my|not on) (?:my )?watch\s?list/i.test(text)) brief.watchlist = false

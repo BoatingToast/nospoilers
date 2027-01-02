@@ -51,7 +51,7 @@ Open `.env` and fill in:
 | `SUPABASE_SERVICE_ROLE_KEY` | Server-only key used to issue secure upload tokens |
 | `NEXT_PUBLIC_SUPABASE_URL` | Optional Supabase project URL for realtime Spoiler Zone updates |
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Optional public anon key for realtime updates; movie uploads do not require it |
-| `CRON_SECRET` | Separate random secret used to authenticate scheduled cleanup |
+| `CRON_SECRET` | Separate random secret used for scheduled cleanup, learning and daily Lumi Radar checks |
 
 Profile pictures are stored in the existing PostgreSQL database. The app creates
 the private Supabase `movie-uploads` bucket automatically when a creator starts
@@ -219,9 +219,9 @@ must match the Prisma schema. The backend and audience suites use separate
 databases. Playwright runs against the production build with local TMDb fixtures.
 
 Vercel Git builds for production on `main` run `scripts/deploy-lumi.mjs` after the Next.js build.
-It applies the Lumi migration when it is the only outstanding migration, using
+It applies pending Lumi memory and Radar migrations if no unrelated migrations are pending, using
 `MIGRATION_DATABASE_URL` if available or the production `DATABASE_URL`. The health
-probe checks both Lumi tables. Preview builds skip this step.
+probe checks the Lumi memory and proposal tables. Preview builds skip this step.
 
 To switch to GitHub Actions production delivery after a successful push to `main`:
 

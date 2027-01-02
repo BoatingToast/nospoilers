@@ -64,3 +64,15 @@ test('diversity keeps the best film first and loses nothing', () => {
   assert.equal(result[0].movie.id, ranked[0].movie.id)
   assert.equal(new Set(result.map((item: { movie: MovieFacts }) => item.movie.id)).size, 3)
 })
+
+test('positive and negative pick feedback change the ordering of unseen neighbors', () => {
+  const byId = [movie(20, { genreIds: [878] }), movie(21, { genreIds: [35] })]
+  const model = buildTasteModel([
+    { movie: movie(2, { genreIds: [878], recommendedIds: [20] }), kind: 'liked-pick', weight: 0.8 },
+    { movie: movie(3, { genreIds: [35], recommendedIds: [21] }), kind: 'disliked-pick', weight: -0.6 },
+  ])
+  const [positive, negative] = byId.map(film => scoreMovie(model, film))
+  assert.ok(positive.value > negative.value)
+  assert.equal(positive.because[0]?.id, 2)
+  assert.ok(!negative.because.some(item => item.id === 3))
+})

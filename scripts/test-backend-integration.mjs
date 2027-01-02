@@ -65,6 +65,47 @@ try {
   const author = await createActor('author')
   const other = await createActor('other')
 
+  const research = '/api/lumi/research'
+  const askLumi = () => viewer.request('/api/lumi', {
+    method: 'POST', body: { text: 'Find sci-fi movies under two hours. No horror.' },
+  })
+  await publicRequest(research, { expected: 401 })
+  const signals = () => db.lumiSignal.findMany({ where: { userId: viewer.id } })
+  await askLumi()
+  assert.equal((await signals()).length, 0)
+  await viewer.request(research, { method: 'POST', body: { enabled: true } })
+  await askLumi()
+  await askLumi()
+  const labels = (await signals()).map(signal => signal.key)
+  assert.ok(labels.includes('want:sci-fi'))
+  assert.ok(labels.includes('short:sci-fi'))
+  assert.ok(!labels.includes('want:horror'))
+  assert.equal(labels.length, new Set(labels).size)
+  assert.deepEqual((await other.request(research)).data.labels, [])
+  assert.deepEqual((await author.request('/api/audience/lumi')).data.groups, [])
+  await viewer.request(research, { method: 'POST', body: { enabled: false } })
+  assert.equal((await signals()).length, 0)
+  await askLumi()
+  assert.equal((await signals()).length, 0)
+  console.log('PASS Lumi explicit consent, repeated signals, account isolation, group threshold and withdrawal')
+
+  const radar = '/api/lumi/radar'
+  const search = { action: 'save', brief: { tastes: ['sci-fi'], limit: 120 }, seen: [603] }
+  const save = () => viewer.request(radar, { method: 'POST', body: search })
+  assert.equal((await save()).data.state, 'saved')
+  assert.equal((await save()).data.state, 'active')
+  const rules = (await viewer.request(radar)).data
+  assert.equal(rules.length, 1)
+  const id = rules[0].id
+  await other.request(radar, { method: 'POST', body: { id, action: 'delete' } })
+  assert.deepEqual((await other.request(radar)).data, [])
+  assert.equal((await viewer.request(radar)).data.length, 1)
+  await viewer.request(radar, { method: 'POST', body: { id, action: 'pause' } })
+  await viewer.request(radar, { method: 'POST', body: { id, action: 'check' }, expected: 404 })
+  await viewer.request(radar, { method: 'POST', body: { id, action: 'delete' } })
+  assert.deepEqual((await viewer.request(radar)).data, [])
+  console.log('PASS Lumi Radar duplicate requests, ownership checks, pause and deletion')
+
   const postId = randomUUID()
   const story = {
     title: 'The first cut', intro: 'How we shot at night', format: 'diary', cover: 'camera',

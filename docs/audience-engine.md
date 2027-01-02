@@ -155,3 +155,13 @@ Then run `AUDIENCE_TEST_DATABASE_URL=postgresql://127.0.0.1:55439/audience_engin
 fixtures. It verifies actual authenticated HTTP routes, authorization boundaries,
 stable concurrent assignments, event/feedback deduplication, small-cohort
 suppression, permissioned exports, corrections, and withdrawal invalidation.
+
+## Lumi requests
+
+The creator dashboard includes a separate rolling 90-day report from members who
+opt in under Lumi → Taste memory. Only controlled request and response labels
+are eligible. The same member contributes once per label. A runtime/genre pair
+must occur in the same user message. Responses are genre-level reactions to
+picks, not film ratings. The dashboard has no member drill-down, custom filters
+or individual export. These signals are excluded from study datasets. Stopping
+research removes the member's labels immediately. The daily cron expires old rows.
