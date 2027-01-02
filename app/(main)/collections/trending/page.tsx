@@ -12,18 +12,20 @@ import { tmdbImageUrl } from '@/lib/utils'
 import Image from 'next/image'
 import Link from 'next/link'
 import type { CSSProperties } from 'react'
-import type { Metadata } from 'next'
+import { publicPageMetadata } from '@/lib/seo'
 import type { EnrichedCollectionData } from '@/types'
 
-export const metadata: Metadata = { title: 'Trending Collections' }
-
-// Revalidate every 5 minutes so trending stays fresh
-export const revalidate = 300
+export const metadata = publicPageMetadata({
+  title: 'Trending Movie Lists from the Community',
+  description: 'See which public movie collections are gaining attention on NoSpoilers. Browse lists ranked by community votes and recent activity.',
+  path: '/collections/trending',
+})
 
 function TopCollection({ collection, rank }: { collection: EnrichedCollectionData; rank: number }) {
   return (
     <article className="group flex gap-4 rounded-2xl bg-ns-surface p-4">
       <Link
+        prefetch={false}
         href={`/collections/${collection.id}`}
         aria-label={`View ${collection.title}`}
         className="relative aspect-[2/3] w-28 flex-shrink-0 overflow-hidden rounded-xl bg-ns-surface-2 sm:w-24 lg:w-32"
@@ -79,11 +81,11 @@ export default async function TrendingCollectionsPage() {
   const rest        = collections.length >= 3 ? collections.slice(3) : collections
 
   return (
-    <div className="mx-auto min-h-dvh max-w-7xl px-4 pb-20 pt-6 sm:px-6 lg:pt-10">
+    <div data-public-page="" className="mx-auto min-h-dvh max-w-7xl px-4 pb-20 pt-6 sm:px-6 lg:pt-10">
       <BackLink href="/collections">Collections</BackLink>
       <PageHeader
         className="mb-10 mt-4"
-        title="Trending."
+        title="Trending movie collections."
         description="Ranked by upvote confidence score + recent activity"
       />
 

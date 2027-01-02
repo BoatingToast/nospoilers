@@ -45,10 +45,18 @@ export default async function MovieGuidePage({ params }: Props) {
   const url = absoluteUrl(guidePath(guide))
 
   return (
-    <div className="mx-auto max-w-7xl px-4 pb-16 pt-4 sm:px-6 sm:pt-6 lg:pb-24">
+    <div data-public-page="" className="mx-auto max-w-7xl px-4 pb-16 pt-4 sm:px-6 sm:pt-6 lg:pb-24">
       <JsonLd data={{
         '@context': 'https://schema.org',
         '@graph': [
+          {
+            '@type': 'CollectionPage',
+            url,
+            name: guide.heading,
+            description: guide.method,
+            isPartOf: { '@id': absoluteUrl('/movie-recommendations') },
+            mainEntity: { '@id': `${url}#list` },
+          },
           {
             // A summary page listing our own movie pages, which carry the
             // Movie markup. This is the shape Google's movie carousel reads.
@@ -92,7 +100,7 @@ export default async function MovieGuidePage({ params }: Props) {
           const genres = (movie.genre_ids ?? []).map(id => PRO_GENRE_NAMES[id]).filter(Boolean).slice(0, 3)
           return (
             <li key={movie.id} className="border-t border-ns-border">
-              <Link href={`/movie/${movie.id}`} className="group flex items-center gap-4 py-4 sm:gap-5">
+              <Link prefetch={false} href={`/movie/${movie.id}`} className="group flex items-center gap-4 py-4 sm:gap-5">
                 <span className="w-9 flex-shrink-0 text-right font-display text-3xl tabular-nums text-ns-subtle">
                   {index + 1}
                 </span>
@@ -167,6 +175,9 @@ export default async function MovieGuidePage({ params }: Props) {
       <nav aria-labelledby="more-guides" className="ns-reveal mt-14 lg:mt-20 lg:px-14">
         <h2 id="more-guides" className="font-display text-3xl text-ns-text sm:text-4xl">More movie guides</h2>
         <ul className="mt-6 flex flex-wrap gap-2.5">
+          <li>
+            <Button href="/blend" variant="secondary">Find movies like two favorites</Button>
+          </li>
           {relatedGuides(guide).map(item => (
             <li key={item.slug}>
               <Button href={guidePath(item)} variant="secondary">{item.label}</Button>

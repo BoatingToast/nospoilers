@@ -22,7 +22,7 @@ export default function EnrichedCollectionCard({
 }: Props) {
   return (
     <div className="group flex h-full min-w-0 flex-col">
-      <Link href={`/collections/${collection.id}`} aria-label={`View ${collection.title}`} className="block min-w-0">
+      <Link prefetch={false} href={`/collections/${collection.id}`} aria-label={`View ${collection.title}`} className="block min-w-0">
         <div className="relative aspect-[2/3] overflow-hidden rounded-xl bg-ns-surface ring-1 ring-inset ring-white/5">
           {collection.coverPath ? (
             <Image

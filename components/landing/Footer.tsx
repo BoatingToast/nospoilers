@@ -23,6 +23,9 @@ const PRODUCT_LINKS = [
   { href: '/blog', label: 'Film blog' },
   { href: '/discover', label: 'Discover movies' },
   { href: '/movie-recommendations', label: 'Movie recommendations' },
+  { href: '/collections', label: 'Community movie lists' },
+  { href: '/blend', label: 'Film Blend' },
+  { href: '/find', label: 'Find a movie by description' },
   { href: '/pro', label: 'NoSpoilers Pro' },
   { href: '/#shield', label: 'NoSpoilers Shield' },
   { href: '/privacy', label: 'Privacy' },
@@ -76,7 +79,7 @@ export default function Footer() {
           <ul>
             {GUIDE_LINKS.map(guide => (
               <li key={guide.slug}>
-                <Link href={guidePath(guide)} className={linkClass}>{guide.label}</Link>
+                <Link prefetch={false} href={guidePath(guide)} className={linkClass}>{guide.label}</Link>
               </li>
             ))}
           </ul>

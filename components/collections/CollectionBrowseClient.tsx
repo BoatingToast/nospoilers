@@ -32,9 +32,9 @@ const TABS: TabConfig[] = [
 
 // ─── Skeleton ─────────────────────────────────────────────────────────────────
 
-function GridSkeleton() {
+export function GridSkeleton() {
   return (
-    <div role="status" aria-label="Loading collections" className={posterGridClass}>
+    <div data-route-loading="" role="status" aria-label="Loading collections" className={posterGridClass}>
       {Array.from({ length: 12 }).map((_, i) => (
         <div key={i}>
           <Skeleton className="aspect-[2/3] rounded-xl" />
@@ -50,38 +50,50 @@ function GridSkeleton() {
 
 interface Props {
   initialTab?: TabKey
+  initialCollections?: EnrichedCollectionData[]
 }
 
-export default function CollectionBrowseClient({ initialTab = 'trending' }: Props) {
+export default function CollectionBrowseClient({ initialTab = 'trending', initialCollections }: Props) {
   const { status } = useSession()
   const [activeTab,    setActiveTab]    = useState<TabKey>(initialTab)
-  const [collections,  setCollections]  = useState<EnrichedCollectionData[]>([])
-  const [loading,      setLoading]      = useState(true)
+  const [collections,  setCollections]  = useState<EnrichedCollectionData[]>(initialCollections ?? [])
+  const [loading,      setLoading]      = useState(initialCollections === undefined)
   const [error,        setError]        = useState(false)
+  const [retry, setRetry] = useState(0)
 
   const activeConfig = TABS.find(t => t.key === activeTab)!
 
-  const fetchTab = useCallback(async (tab: typeof TABS[number]) => {
+  const fetchTab = useCallback(async (tab: typeof TABS[number], signal: AbortSignal) => {
     setLoading(true)
     setError(false)
     try {
-      const res  = await fetch(tab.api)
+      const res  = await fetch(tab.api, { signal })
       const data = await res.json()
-      setCollections(Array.isArray(data) ? data : [])
+      if (!res.ok || !Array.isArray(data)) throw new Error('Unable to load collections')
+      if (!signal.aborted) setCollections(data)
     } catch {
-      setError(true)
+      if (!signal.aborted) setError(true)
     } finally {
-      setLoading(false)
+      if (!signal.aborted) setLoading(false)
     }
   }, [])
 
   useEffect(() => {
-    fetchTab(activeConfig)
-  }, [activeTab, fetchTab, activeConfig])
+    if (activeTab === initialTab && initialCollections !== undefined) {
+      setCollections(initialCollections)
+      setLoading(false)
+      setError(false)
+      return
+    }
+    const controller = new AbortController()
+    void fetchTab(activeConfig, controller.signal)
+    return () => controller.abort()
+  }, [activeTab, activeConfig, fetchTab, initialTab, initialCollections, retry])
 
   function switchTab(key: TabKey) {
     if (key === activeTab) return
     setActiveTab(key)
+    setLoading(true)
     setCollections([])
   }
 
@@ -90,7 +102,7 @@ export default function CollectionBrowseClient({ initialTab = 'trending' }: Prop
     .map(tab => ({ value: tab.key, label: tab.label }))
 
   return (
-    <div>
+    <div data-public-page="">
       <PillTabs label="Browse collections" options={tabOptions} value={activeTab} onChange={switchTab} className="mb-8" />
 
       {loading ? (
@@ -99,7 +111,7 @@ export default function CollectionBrowseClient({ initialTab = 'trending' }: Prop
         <EmptyState
           title="Could not load collections."
           description="Check your connection and try again."
-          action={<Button variant="secondary" onClick={() => fetchTab(activeConfig)}>Try again</Button>}
+          action={<Button variant="secondary" onClick={() => setRetry(count => count + 1)}>Try again</Button>}
         />
       ) : collections.length === 0 ? (
         <EmptyState

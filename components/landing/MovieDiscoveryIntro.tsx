@@ -2,10 +2,10 @@ import Link from 'next/link'
 
 const features = [
   {
-    title: 'Find a movie for tonight.',
-    copy: 'Browse trending movies, acclaimed classics, and hidden gems. Compare genre, runtime, ratings, and audience fit before you press play.',
-    href: '/discover',
-    label: 'Discover movies',
+    title: 'Find a movie you’ll both enjoy.',
+    copy: 'Pick one favorite each. Film Blend recommends movies that connect the two, with a runtime limit for nights when you need to finish early.',
+    href: '/blend',
+    label: 'Try Film Blend',
   },
   {
     title: 'Recommendations shaped by your taste.',

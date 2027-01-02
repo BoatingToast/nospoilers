@@ -1,28 +1,38 @@
+import { Suspense } from 'react'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getUserCollections } from '@/services/collections'
 import CollectionCard from '@/components/collections/CollectionCard'
-import CollectionBrowseClient from '@/components/collections/CollectionBrowseClient'
+import CollectionBrowseClient, { GridSkeleton } from '@/components/collections/CollectionBrowseClient'
 import CollectionSearchBar from '@/components/collections/CollectionSearchBar'
 import Button from '@/components/ui/Button'
 import PageHeader from '@/components/ui/PageHeader'
 import { ArrowRightIcon, PlusIcon } from '@/components/icons'
 import Link from 'next/link'
-import type { Metadata } from 'next'
+import { publicPageMetadata } from '@/lib/seo'
+import { getTrendingCollections } from '@/services/collection-community'
 
-export const metadata: Metadata = { title: 'Collections' }
+export const metadata = publicPageMetadata({
+  title: 'Movie Lists and Recommendations from Film Fans',
+  description: 'Browse public movie lists from NoSpoilers members. Find a watchlist for tonight, see what’s trending and explore films picked by other movie fans.',
+  path: '/collections',
+})
+
+async function CommunityLists({ userId }: { userId?: string }) {
+  // The browser can retry the public feed if the database is temporarily offline.
+  const trending = await getTrendingCollections(userId).catch(() => undefined)
+  return <CollectionBrowseClient initialCollections={trending} />
+}
 
 export default async function CollectionsPage() {
   const session = await getServerSession(authOptions)
-
-  const myCollections = session
-    ? await getUserCollections(session.user.id)
-    : []
+  const userId = session?.user?.id
+  const myCollections = userId ? await getUserCollections(userId) : []
 
   return (
-    <div className="mx-auto min-h-dvh max-w-7xl px-4 pb-20 pt-10 sm:px-6 lg:pt-16">
+    <div data-public-page="" className="mx-auto min-h-dvh max-w-7xl px-4 pb-20 pt-10 sm:px-6 lg:pt-16">
       <PageHeader
-        title="Collections."
+        title="Movie collections."
         description="Curated movie lists from the community"
         actions={session ? (
           <Button href="/collections/new"><PlusIcon size={16} /> New collection</Button>
@@ -56,7 +66,9 @@ export default async function CollectionsPage() {
             View trending <ArrowRightIcon size={15} />
           </Link>
         </div>
-        <CollectionBrowseClient initialTab="trending" />
+        <Suspense fallback={<GridSkeleton />}>
+          <CommunityLists userId={userId} />
+        </Suspense>
       </section>
     </div>
   )

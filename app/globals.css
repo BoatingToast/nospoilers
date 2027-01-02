@@ -180,8 +180,8 @@ html[data-motion='on'] .ns-word {
 }
 
 @keyframes nsWordIn {
-  from { opacity: 0; filter: blur(4px); transform: translateY(8px); }
-  to   { opacity: 1; filter: blur(0); transform: none; }
+  from { transform: translateY(8px); }
+  to   { transform: none; }
 }
 
 /* Supporting content rises in after the headline. */
@@ -390,5 +390,17 @@ html[data-motion='on'] .ns-drawer-in {
   [style*='notificationBannerIn'],
   [style*='notificationBannerTimer'] {
     animation: none !important;
+  }
+}
+
+/* Without hydration, streamed pages can sit in a hidden wrapper beside the
+   loading shell. Only show completed public pages in this fallback. */
+@media (scripting: none) {
+  [hidden]:has(> [data-public-page]) {
+    display: block !important;
+  }
+
+  body:has([data-public-page]) [data-route-loading] {
+    display: none;
   }
 }

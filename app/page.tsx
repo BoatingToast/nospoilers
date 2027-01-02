@@ -17,7 +17,7 @@ export const metadata: Metadata = {
 
 export default function HomePage() {
   return (
-    <main className="bg-ns-bg min-h-dvh">
+    <main data-public-page="" className="bg-ns-bg min-h-dvh">
       <JsonLd data={{
         '@context': 'https://schema.org',
         '@graph': [

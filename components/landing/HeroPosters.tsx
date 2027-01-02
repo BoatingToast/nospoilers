@@ -32,7 +32,8 @@ export default async function HeroPosters() {
                 alt=""
                 fill
                 sizes="(min-width: 1024px) 240px, (min-width: 640px) 208px, 160px"
-                loading={index < 8 ? 'eager' : 'lazy'}
+                loading={index === 0 ? 'eager' : 'lazy'}
+                fetchPriority="low"
                 className="object-cover"
               />
             </div>

@@ -10,6 +10,7 @@ export default function RouteLoadingState({
   return (
     <div
       className={`mx-auto w-full max-w-7xl px-4 py-12 sm:px-6 ${fullPage ? 'min-h-dvh' : 'min-h-[65vh]'}`}
+      data-route-loading=""
       aria-busy="true"
       aria-live="polite"
     >
