@@ -3,6 +3,9 @@ import { Reflector } from 'three/addons/objects/Reflector.js'
 import { tmdbImageUrl } from '@/lib/utils'
 import type { GalleryRoom } from './collection'
 
+import { createCssRoom } from './gallery-css'
+import { addVisitors } from './visitors'
+
 export interface GalleryControls {
   changeRoom: (index: number) => void
   press: (key: string, down: boolean) => void
@@ -58,16 +61,21 @@ function lettering(title: string, width: number) {
 }
 
 export function createGallery(
-  host: HTMLElement, rooms: GalleryRoom[], select: (index: number) => void, fallback: () => void,
+  host: HTMLElement, rooms: GalleryRoom[], select: (index: number) => void, fallback: () => void, software = false,
 ): GalleryControls {
-  const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' })
-  renderer.toneMapping = THREE.ACESFilmicToneMapping
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5))
-  renderer.shadowMap.enabled = true
-  renderer.shadowMap.type = THREE.PCFShadowMap
-  renderer.shadowMap.autoUpdate = false
-  renderer.shadowMap.needsUpdate = true
-  const canvas = renderer.domElement
+  // Get the context explicitly. Some browsers block WebGL or reject the
+  // high-performance GPU even when they support perspective transforms.
+  const drawingSurface = document.createElement('canvas')
+  const context = software ? null : drawingSurface.getContext('webgl2', { antialias: true })
+  const renderer = context ? new THREE.WebGLRenderer({ canvas: drawingSurface, context }) : null
+  if (renderer) {
+    renderer.toneMapping = THREE.ACESFilmicToneMapping
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5))
+    renderer.shadowMap.enabled = true
+    renderer.shadowMap.type = THREE.PCFShadowMap
+    renderer.shadowMap.autoUpdate = false
+    renderer.shadowMap.needsUpdate = true
+  }
   const scene = new THREE.Scene()
   scene.background = new THREE.Color(0x191410)
   scene.fog = new THREE.FogExp2(0x33261b, 0.022)
@@ -194,10 +202,24 @@ export function createGallery(
   scene.add(key)
 
   // Stream textures into fixed frames, releasing art as soon as a room is replaced.
+  const visitors = addVisitors(scene)
+  const css = renderer ? null : createCssRoom(prints, visitors)
+  const canvas = renderer?.domElement ?? css!.renderer.domElement
+  canvas.dataset.renderer = renderer ? 'webgl' : 'css'
+  canvas.setAttribute('aria-hidden', 'true')
+
   let generation = 0
   function hang(index: number) {
     const room = rooms[index]
     const ticket = ++generation
+    prints.forEach((print, i) => {
+      print.parent!.visible = Boolean(room.films[i])
+    })
+    dirty = true
+    if (css) {
+      css.hang(room)
+      return
+    }
     if (label) {
       scene.remove(label)
       label.material.map?.dispose()
@@ -209,7 +231,6 @@ export function createGallery(
     scene.add(label)
     prints.forEach((print, i) => {
       const item = room.films[i]
-      print.parent!.visible = Boolean(item)
       const mat = print.material
       mat.map?.dispose()
       mat.map = mat.emissiveMap = null
@@ -218,8 +239,9 @@ export function createGallery(
       mat.needsUpdate = true
       lights[i].color.set(0xffba84)
       if (!item) return
-      const image = i === 0 && item.backdrop ? tmdbImageUrl(item.backdrop, 'w1280') : tmdbImageUrl(item.posterPath, 'w500')
-      loader.load(image, texture => {
+      const poster = tmdbImageUrl(item.posterPath, 'w500')
+      const image = i === 0 && item.backdrop ? tmdbImageUrl(item.backdrop, 'w1280') : poster
+      function show(texture: THREE.Texture) {
         if (closed || ticket !== generation) return texture.dispose()
         texture.colorSpace = THREE.SRGBColorSpace
         texture.anisotropy = 4
@@ -227,22 +249,43 @@ export function createGallery(
         mat.color.set(0x777777)
         mat.emissive.set(0xffffff)
         mat.needsUpdate = true
+        dirty = true
+        if (!(texture.image instanceof HTMLImageElement)) return
         const swatch = document.createElement('canvas').getContext('2d')
         if (swatch) {
           swatch.drawImage(texture.image, 0, 0, 1, 1)
           const [r, g, b] = swatch.getImageData(0, 0, 1, 1).data
           lights[i].color.setRGB(r / 255, g / 255, b / 255)
         }
-        dirty = true
-      }, undefined, () => { if (!closed && ticket === generation && !i) fallback() })
+      }
+      // Artwork failures are local to one frame. Even a completely offline
+      // exhibition still has titles, walls, visitors and working controls.
+      function titleCard() {
+        if (closed || ticket !== generation) return
+        const card = document.createElement('canvas')
+        card.width = i ? 400 : 800
+        card.height = i ? 600 : 400
+        const ctx = card.getContext('2d')!
+        ctx.fillStyle = '#24201c'
+        ctx.fillRect(0, 0, card.width, card.height)
+        ctx.textAlign = 'center'
+        ctx.font = '38px Georgia'
+        ctx.fillStyle = '#ffe0ad'
+        ctx.fillText(item.title, card.width / 2, card.height / 2, card.width - 36)
+        show(new THREE.CanvasTexture(card))
+      }
+      loader.load(image, show, undefined, () => {
+        if (closed || ticket !== generation) return
+        if (image !== poster && item.posterPath) loader.load(poster, show, undefined, titleCard)
+        else titleCard()
+      })
     })
-    renderer.shadowMap.needsUpdate = true
+    if (renderer) renderer.shadowMap.needsUpdate = true
     dirty = true
   }
   hang(0)
 
   const held = new Set<string>()
-  const taps = new Map<string, number>()
   const aliases: Record<string, string> = {
     KeyW: 'ArrowUp', KeyS: 'ArrowDown', KeyA: 'ArrowLeft', KeyD: 'ArrowRight',
   }
@@ -305,28 +348,26 @@ export function createGallery(
     dirty = true
   }
   function press(key: string, down: boolean) {
-    if (down) {
-      if (reduced.matches) step(key)
-      else {
-        taps.set(key, performance.now())
-        held.add(key)
-      }
-    } else if (held.delete(key)) {
-      // A tap can start and finish between two rendered frames.
-      const time = taps.get(key)
-      if (time !== undefined && performance.now() - time < 100) step(key)
-      taps.delete(key)
+    if (!down) {
+      held.delete(key)
+      return
     }
+    // Always respond on press. Focus changes, cancelled captures and slow
+    // frames must never swallow the first step of a click or key stroke.
+    if (reduced.matches || !held.has(key)) step(key)
+    if (!reduced.matches) held.add(key)
   }
   function rest() {
     held.clear()
-    taps.clear()
     velocity = turn = 0
   }
   function down(event: KeyboardEvent) {
     const key = aliases[event.code] ?? event.key
     if (!key.startsWith('Arrow') || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return
-    if (event.target !== document.body && !host.contains(event.target as Node)) return
+    // The room picker retains focus after native menus close. Keep the
+    // arrows available to native form controls until the user enters the hall.
+    if (event.target instanceof Element && event.target.closest('input,textarea,select,[contenteditable=true], [role=textbox]')) return
+    if (event.target !== document.body && !host.parentElement?.contains(event.target as Node)) return
     if (host.getBoundingClientRect().bottom < window.innerHeight / 2 || document.querySelector('dialog[open],[aria-modal="true"]')) return
     event.preventDefault()
     if (!event.repeat || reduced.matches) press(key, true)
@@ -378,7 +419,8 @@ export function createGallery(
     const w = host.clientWidth
     const h = host.clientHeight
     if (!w || !h) return
-    renderer.setSize(w, h, false)
+    if (renderer) renderer.setSize(w, h, false)
+    else css!.renderer.setSize(w, h)
     camera.aspect = w / h
     camera.fov = clamp(90 / camera.aspect, 60, 86)
     camera.updateProjectionMatrix()
@@ -397,12 +439,17 @@ export function createGallery(
   window.addEventListener('keydown', down, events)
   window.addEventListener('keyup', up, events)
   window.addEventListener('blur', rest, events)
-  host.addEventListener('blur', rest, events)
+  host.parentElement?.addEventListener('focusout', event => {
+    if (!host.parentElement?.contains(event.relatedTarget as Node | null)) rest()
+  }, events)
   canvas.addEventListener('pointerdown', grab, events)
   canvas.addEventListener('pointermove', look, events)
   canvas.addEventListener('pointerup', release, events)
   canvas.addEventListener('pointercancel', release, events)
   canvas.addEventListener('webglcontextlost', fallback, events)
+  let elapsed = 0
+  let lastAnimation = 0
+  const paused = () => reduced.matches || document.documentElement.hasAttribute('data-motion-paused')
   let previous = performance.now()
   let frameId = 0
   function draw(now: number) {
@@ -417,12 +464,25 @@ export function createGallery(
       yaw += turn * dt
       walk(velocity * dt)
     }
-    if (!dirty) return
+    const animate = !paused()
+    // Limit idle animation to 24 fps. Camera movement still draws every frame.
+    if (!dirty && (!animate || now - lastAnimation < 1000 / 24)) return
+    if (animate) elapsed += Math.min((now - lastAnimation) / 1000, 0.1)
+    lastAnimation = now
+    for (const visitor of visitors) visitor.update(elapsed, camera)
     const smooth = reduced.matches ? 1 : 1 - Math.exp(-18 * dt)
     camera.rotation.y += (yaw - camera.rotation.y) * smooth
     camera.rotation.x += (tilt - camera.rotation.x) * smooth
     dirty = Math.abs(yaw - camera.rotation.y) + Math.abs(tilt - camera.rotation.x) > 0.0002
-    renderer.render(scene, camera)
+    scene.updateMatrixWorld()
+    try {
+      if (renderer) renderer.render(scene, camera)
+      else css!.draw(camera)
+    } catch (error) {
+      console.error('Film museum rendering failed', error)
+      fallback()
+      return
+    }
     point.set(0,0)
     const index = hit()
     if (index >= 0 && index !== active) {
@@ -469,7 +529,7 @@ export function createGallery(
       stone.dispose()
       key.shadow.dispose()
       floor.dispose()
-      renderer.dispose()
+      renderer?.dispose()
       canvas.remove()
     },
   }
