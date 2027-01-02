@@ -1,5 +1,7 @@
 import Link from 'next/link'
-import MovieCard from '@/components/ui/MovieCard'
+import Image from 'next/image'
+import { tmdbImageUrl, formatYear } from '@/lib/utils'
+import PosterImage from './PosterImage'
 import PosterRail from './PosterRail'
 import type { TMDbMovie } from '@/types'
 
@@ -40,7 +42,23 @@ export default function DiscoverSection({ title, description, movies, link }: Di
           </>
         )}
       >
-        {movies.map(movie => <MovieCard key={movie.id} movie={movie} />)}
+        {movies.map((movie, index) => {
+          const panoramic = movie.backdrop_path && (title === 'Popular now' || (index === 0 && link))
+          return (
+            <Link key={movie.id} href={`/movie/${movie.id}`} aria-label={`View ${movie.title}`}
+              className={`group relative shrink-0 snap-start overflow-hidden rounded-md bg-ns-surface motion-safe:transition-transform motion-safe:duration-500 motion-safe:hover:-translate-y-1 ${
+                panoramic ? 'aspect-[16/10] h-[clamp(12rem,21vw,23rem)]' : 'aspect-[2/3] h-[clamp(12rem,21vw,23rem)]'
+              }`}>
+              {panoramic
+                ? <Image src={tmdbImageUrl(movie.backdrop_path, 'w780')} alt="" fill sizes="(max-width: 900px) 308px, 34vw" className="object-cover motion-safe:transition-transform motion-safe:duration-500 group-hover:scale-105" />
+                : <PosterImage path={movie.poster_path} sizes="(max-width: 900px) 128px, 14vw" className="motion-safe:transition-transform motion-safe:duration-500 group-hover:scale-105" />}
+              <div className={`absolute inset-x-0 bottom-0 bg-gradient-to-t from-black via-black/70 to-transparent px-4 pb-4 pt-14 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100 ${panoramic || !movie.poster_path ? '' : 'opacity-0'}`}>
+                <p className="font-display text-xl font-semibold">{movie.title}</p>
+                <p className="mt-1 text-sm text-white/75">{formatYear(movie.release_date)}</p>
+              </div>
+            </Link>
+          )
+        })}
       </PosterRail>
     </section>
   )

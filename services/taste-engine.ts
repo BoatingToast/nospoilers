@@ -1,3 +1,4 @@
+import { dnaAlignment } from './dna-v2'
 import { tastes } from '@/lib/lumi'
 import { deriveFacets } from '@/lib/taste/catalog'
 import { prisma } from '@/lib/db'
@@ -54,6 +55,7 @@ export function tasteEvidence(movie: MovieFacts, facets: ReturnType<typeof deriv
 }
 
 export interface TasteContext {
+  dna?: DNAScores | null
   savedTastes?: string[]
   userId: string
   evidence: TasteEvidence[]
@@ -154,6 +156,7 @@ export async function loadTasteContext(userId: string): Promise<TasteContext | n
       where: { id: userId },
       select: {
         lumiMemory: { select: { preferences: true } },
+        tasteProfile: true,
         preferences: { select: { genres: true } },
         onboardingMovies: { select: listing, orderBy: { addedAt: 'asc' } },
         topFiveMovies: { select: listing, orderBy: { position: 'asc' } },
@@ -228,6 +231,7 @@ export async function loadTasteContext(userId: string): Promise<TasteContext | n
 
   return {
     userId,
+    dna: user.tasteProfile,
     savedTastes: user.lumiMemory?.preferences ?? [],
     ranker,
     evidence: [...evidence.values()],
@@ -307,7 +311,7 @@ export async function expandEvidence(context: TasteContext, maxLoved = MAX_LOVED
 
 /** One person's score for one film, with their preferences and mood applied. */
 export function scoreForContext(
-  context: Pick<TasteContext, 'preferences' | 'ranker' | 'savedTastes'>,
+  context: Pick<TasteContext, 'preferences' | 'ranker' | 'savedTastes' | 'dna'>,
   model: TasteModel,
   movie: MovieFacts,
   options: { mood?: RecommendationMood; allowClassics?: boolean } = {},
@@ -332,7 +336,11 @@ export function scoreForContext(
     }
   }
   // Bound the total effect so saved labels cannot overwhelm strong rating evidence.
-  const shipped = adjustScore(score, standing / 18 + tonight / 8 + Math.max(-0.85, Math.min(0.85, memory * 0.45)))
+  const saved = Math.max(-0.85, Math.min(0.85, memory * 0.45))
+  // Give explicit mood requests priority over long-term taste.
+  const dna = context.dna ? dnaAlignment(context.dna, vibe) : 0
+  const moodRequested = options.mood && Object.values(options.mood).some(value => value !== 5)
+  const shipped = adjustScore(score, standing / 18 + tonight / 8 + saved + dna * (moodRequested ? 0.5 : 1))
   return {
     movie, vibe, shippedValue: shipped.value,
     score: {

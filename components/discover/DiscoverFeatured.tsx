@@ -2,22 +2,21 @@
 
 import Image from 'next/image'
 import Link from 'next/link'
-import { useEffect, useRef, useState, type CSSProperties } from 'react'
-import Button from '@/components/ui/Button'
-import { StarIcon } from '@/components/icons'
-import PosterImage from './PosterImage'
+import { useEffect, useRef, useState } from 'react'
+import { ArrowRightIcon, StarIcon } from '@/components/icons'
 import { tmdbImageUrl } from '@/lib/utils'
+import PosterImage from './PosterImage'
+import styles from './Cinema.module.css'
 
-/** Deliberately has no overview field: this data is serialized to the client. */
 export interface FeaturedFilm {
   id: number
   title: string
   posterPath: string | null
+  backdrop: string | null
+  genres: string[]
   year: string
   rating: string | null
 }
-
-const STEP_MS = 7000
 
 export default function DiscoverFeatured({ films }: { films: FeaturedFilm[] }) {
   const [index, setIndex] = useState(0)
@@ -25,149 +24,134 @@ export default function DiscoverFeatured({ films }: { films: FeaturedFilm[] }) {
   const [inView, setInView] = useState(false)
   const [holding, setHolding] = useState(false)
   const [canAnimate, setCanAnimate] = useState(false)
-  const stageRef = useRef<HTMLElement>(null)
+  const stage = useRef<HTMLElement>(null)
+  const start = useRef<number | null>(null)
+  const dragged = useRef(false)
+  const count = films.length
+  const film = films[index] ?? films[0]
 
   useEffect(() => {
     setCanAnimate(document.documentElement.dataset.motion === 'on')
-    const stage = stageRef.current
-    if (!stage) return
     const observer = new IntersectionObserver(([entry]) => setInView(entry.isIntersecting), { threshold: 0.4 })
-    observer.observe(stage)
+    if (stage.current) observer.observe(stage.current)
     return () => observer.disconnect()
   }, [])
 
-  const canRotate = films.length > 1 && canAnimate
-  const autoplay = canRotate && playing && inView && !holding
-
   useEffect(() => {
-    if (!autoplay) return
+    if (!canAnimate || !playing || !inView || holding || count < 2) return
     const timer = window.setInterval(() => {
       if (document.hidden || document.documentElement.dataset.motionPaused) return
-      setIndex(current => (current + 1) % films.length)
-    }, STEP_MS)
+      setIndex(current => (current + 1) % count)
+    }, 7000)
     return () => window.clearInterval(timer)
-  }, [autoplay, index, films.length])
+  }, [canAnimate, playing, inView, holding, count, index])
 
-  const film = films[index]
+  function step(direction: number) {
+    setIndex(current => (current + direction + count) % count)
+  }
+
   if (!film) return null
-
   return (
-    <section
-      ref={stageRef}
-      aria-labelledby="featured-film-title"
-      onMouseEnter={() => setHolding(true)}
-      onMouseLeave={() => setHolding(false)}
-      onFocusCapture={() => setHolding(true)}
-      onBlurCapture={() => setHolding(false)}
-      className="relative isolate overflow-hidden rounded-3xl bg-ns-surface"
+    <section ref={stage} className={styles.stage} aria-labelledby="featured-film-title"
+      onMouseEnter={() => setHolding(true)} onMouseLeave={() => setHolding(false)}
+      onFocusCapture={() => setHolding(true)} onBlurCapture={() => setHolding(false)}
+      onKeyDown={event => {
+        if (event.key === 'ArrowLeft') step(-1)
+        if (event.key === 'ArrowRight') step(1)
+      }}
+      onPointerMove={event => {
+        if (event.pointerType !== 'mouse' || !canAnimate || document.documentElement.dataset.motionPaused) return
+        const rect = event.currentTarget.getBoundingClientRect()
+        const x = (event.clientX - rect.left) / rect.width - 0.5
+        const y = (event.clientY - rect.top) / rect.height - 0.5
+        event.currentTarget.style.setProperty('--dx', x * 24 + 'px')
+        event.currentTarget.style.setProperty('--dy', y * 18 + 'px')
+      }}
     >
-      <div aria-hidden="true" className="absolute inset-0 -z-10">
-        {films.filter(item => item.posterPath).map(item => (
-          <Image
-            key={item.id}
-            src={tmdbImageUrl(item.posterPath, 'w342')}
-            alt=""
-            fill
-            sizes="60vw"
-            className={`scale-125 object-cover blur-3xl transition-opacity duration-700 ${item.id === film.id ? 'opacity-50' : 'opacity-0'}`}
-          />
-        ))}
-        <div className="absolute inset-0 bg-gradient-to-t from-ns-surface via-ns-surface/90 to-ns-surface/40 lg:bg-gradient-to-r lg:from-ns-surface lg:via-ns-surface/85 lg:to-ns-surface/30" />
-      </div>
-
-      <div className="grid gap-7 p-6 sm:p-10 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center lg:gap-16 lg:p-14">
-        <Link
-          href={`/movie/${film.id}`}
-          aria-label={`View ${film.title}`}
-          tabIndex={-1}
-          className="group relative mx-auto block aspect-[2/3] w-52 overflow-hidden rounded-xl bg-ns-surface-2 shadow-2xl sm:w-60 lg:order-2 lg:w-[21rem]"
-        >
-          {films.map((item, itemIndex) => (
-            <span
-              key={item.id}
-              className={`absolute inset-0 transition-[opacity,transform] duration-700 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transform-none ${
-                itemIndex === index ? 'opacity-100 group-hover:scale-[1.03]' : 'scale-105 opacity-0'
-              }`}
-            >
-              <PosterImage
-                path={item.posterPath}
-                size="w500"
-                preload={itemIndex === 0}
-                sizes="(min-width: 1024px) 336px, 240px"
-              />
-            </span>
-          ))}
-        </Link>
-
-        <div className="min-w-0 lg:order-1">
-          <p className="text-base font-semibold text-ns-secondary-readable">Featured this week</p>
-          <h2
-            key={film.id}
-            id="featured-film-title"
-            className="mt-3 line-clamp-3 animate-fade-up break-words pb-1 font-display text-5xl text-ns-text sm:text-6xl lg:text-7xl"
-          >
-            {film.title}
-          </h2>
-          <p key={`${film.id}-meta`} className="mt-4 flex animate-fade-up items-center gap-2 text-lg tabular-nums text-ns-muted">
-            <span>{film.year}</span>
-            {film.rating && (
-              <>
-                <span aria-hidden="true">·</span>
-                <span className="inline-flex items-center gap-1.5 font-semibold text-ns-text">
-                  <StarIcon size={15} className="text-ns-secondary-readable" />
-                  <span className="sr-only">Rated </span>
-                  {film.rating}
-                </span>
-              </>
-            )}
-          </p>
-
-          <Button href={`/movie/${film.id}`} size="lg" className="mt-7 w-full sm:w-auto">
-            View film
-          </Button>
-
-          {films.length > 1 && (
-            <div className="mt-8 flex flex-wrap items-center gap-2.5 lg:mt-10">
-              <div role="group" aria-label="Featured films" className="flex items-center gap-2.5">
-                {films.map((item, itemIndex) => {
-                  const selected = itemIndex === index
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      aria-pressed={selected}
-                      aria-label={`Show ${item.title}`}
-                      onClick={() => setIndex(itemIndex)}
-                      className={`relative aspect-[2/3] w-12 overflow-hidden rounded-lg transition-[opacity,box-shadow] duration-200 sm:w-14 ${
-                        selected ? 'ring-2 ring-ns-text ring-offset-2 ring-offset-ns-surface' : 'opacity-60 hover:opacity-100'
-                      }`}
-                    >
-                      <PosterImage path={item.posterPath} size="w185" sizes="56px" />
-                      {selected && autoplay && (
-                        <span
-                          key={index}
-                          aria-hidden="true"
-                          className="ns-progress absolute inset-x-0 bottom-0 h-1 bg-ns-secondary"
-                          style={{ '--ns-progress-duration': `${STEP_MS}ms` } as CSSProperties}
-                        />
-                      )}
-                    </button>
-                  )
-                })}
-              </div>
-              {canRotate && (
-                <button
-                  type="button"
-                  onClick={() => setPlaying(value => !value)}
-                  aria-label={playing ? 'Pause featured films' : 'Play featured films'}
-                  className="ml-1 inline-flex min-h-11 items-center rounded-full px-3 text-sm font-medium text-ns-muted transition-colors duration-150 hover:bg-ns-surface-2 hover:text-ns-text"
-                >
-                  {playing ? 'Pause' : 'Play'}
-                </button>
-              )}
+      {films.map((item, i) => {
+        // Keep only neighboring backdrops mounted to limit image downloads.
+        const distance = Math.abs(index - i)
+        if (distance > 1 && distance < count - 1) return null
+        const path = item.backdrop || item.posterPath
+        return path && (
+          <div key={item.id} className={styles.scene} data-active={index === i} aria-hidden>
+            <Image src={tmdbImageUrl(path, item.backdrop ? 'w1280' : 'w500')} alt="" fill
+              sizes="100vw" preload={i === 0} className={item.backdrop ? 'object-cover' : 'scale-125 object-cover blur-3xl'} />
+          </div>
+        )
+      })}
+      <div className={styles.interior}>
+        <div className={styles.copy}>
+          <p className="text-xs font-bold uppercase tracking-[.24em] text-white/80">In the spotlight</p>
+          <div aria-live="polite" aria-atomic="true">
+            <h2 id="featured-film-title" className="font-display">{film.title}</h2>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm font-medium text-white/85">
+              <span>{film.year}</span>
+              {film.rating && <span className="flex items-center gap-1.5"><StarIcon size={15} className="text-amber-300" />{film.rating}</span>}
+              <span>{film.genres.join(' · ')}</span>
             </div>
-          )}
+          </div>
+          <div className={styles.actions}>
+            <Link href={`/movie/${film.id}`}>View movie <ArrowRightIcon size={17} /></Link>
+            <Link href="/my-recommendations#tonight">Pick for tonight</Link>
+          </div>
         </div>
+        <div className={styles.orbit} role="group" aria-label="Featured films"
+          onDragStart={event => event.preventDefault()}
+          onPointerDown={event => {
+            start.current = event.clientX
+            dragged.current = false
+            const target = event.target instanceof Element ? event.target.closest('a,button') : null
+            const capture = target ?? event.currentTarget
+            capture.setPointerCapture(event.pointerId)
+          }}
+          onPointerCancel={() => { start.current = null }}
+          onPointerUp={event => {
+            if (start.current === null) return
+            const distance = event.clientX - start.current
+            start.current = null
+            if (Math.abs(distance) > 36) {
+              dragged.current = true
+              step(distance < 0 ? 1 : -1)
+            }
+          }}
+          onClickCapture={event => {
+            if (dragged.current && event.detail) {
+              event.preventDefault()
+              event.stopPropagation()
+              dragged.current = false
+            }
+          }}
+        >
+          {films.map((item, i) => {
+            const offset = (i - index + count) % count
+            const slot = offset > count / 2 ? offset - count : offset
+            const art = <PosterImage path={item.posterPath} size="w500" sizes="(max-width: 700px) 43vw, 25vw" preload={i === 0} />
+            return (
+              <div key={item.id} data-slot={slot} aria-hidden={Math.abs(slot) > 1} className={styles.poster}>
+                {slot === 0
+                  ? <Link href={`/movie/${item.id}`} aria-label={`View ${item.title}`}>{art}</Link>
+                  : <button type="button" tabIndex={Math.abs(slot) > 1 ? -1 : 0} aria-label={`Show ${item.title}`} onClick={() => setIndex(i)}>{art}</button>}
+              </div>
+            )
+          })}
+        </div>
+        {count > 1 && (
+          <div className={styles.controls}>
+            <button onClick={() => step(-1)} aria-label="Previous featured movie"><ArrowRightIcon size={18} className="rotate-180" /></button>
+            <div className="flex items-center">
+              {films.map((item, i) => (
+                <button key={item.id} aria-pressed={index === i} aria-label={`Select ${item.title}`} onClick={() => setIndex(i)}><span /></button>
+              ))}
+            </div>
+            <button onClick={() => step(1)} aria-label="Next featured movie"><ArrowRightIcon size={18} /></button>
+            {canAnimate && <button onClick={() => setPlaying(!playing)} aria-label={playing ? 'Pause featured films' : 'Play featured films'}>
+              <svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor" aria-hidden>
+                <path d={playing ? 'M3 2h3v10H3zM8 2h3v10H8z' : 'M3 1l10 6-10 6z'} />
+              </svg>
+            </button>}
+          </div>
+        )}
       </div>
     </section>
   )

@@ -28,6 +28,17 @@ export const NEUTRAL_DNA: DNAScores = {
   darknessScore: 5,
 }
 
+/** Only pronounced traits influence ranking. A neutral profile contributes zero. */
+export function dnaAlignment(profile: DNAScores, movie: DNAScores): number {
+  let alignment = 0
+  for (const dimension of DNA_DIMENSIONS) {
+    const preference = clamp((profile[dimension] - 5) / 3, -1, 1)
+    const intensity = clamp((movie[dimension] - 5) / 4, -1, 1)
+    alignment += preference * intensity
+  }
+  return clamp(alignment / 6, -0.4, 0.4)
+}
+
 export interface RatingDnaEvidence {
   vibe: DNAScores
   /** User's explicit rating on the app's 1–100 scale. */
@@ -88,7 +99,7 @@ export function calculateRatingAffinities(
   // Relative normalization becomes useful at 3 ratings and tops out at 70%.
   const relativeShare = totalWeight < 3
     ? 0
-    : Math.min(0.7, 0.15 + (totalWeight - 3) * 0.061)
+    : Math.min(0.7, 0.15 + (totalWeight - 3) * 0.061) * Math.min(1, variance / 64)
 
   return bounded.map(score => {
     const absolute = clamp((score - 60) / 35, -1.25, 1.25)

@@ -76,3 +76,23 @@ test('positive and negative pick feedback change the ordering of unseen neighbor
   assert.equal(positive.because[0]?.id, 2)
   assert.ok(!negative.because.some(item => item.id === 3))
 })
+
+test('a lone dislike ranks its genre below an unseen genre at equal quality', () => {
+  const model = buildTasteModel([disliked(1, { genreIds: [27] })])
+  const horror = scoreMovie(model, movie(2, { genreIds: [27] }))
+  const comedy = scoreMovie(model, movie(3, { genreIds: [35] }))
+  assert.ok(horror.value < comedy.value)
+})
+
+test('a narrow rating range retains absolute preferences as history grows', () => {
+  assert.ok(ratingWeights(Array(100).fill(90)).every(weight => weight > 0.5))
+  assert.ok(ratingWeights(Array(100).fill(25)).every(weight => weight < -0.5))
+  assert.equal(ratingWeights([60])[0], 0)
+})
+
+test('a strong first rating favors a related film over an equally rated unrelated one', () => {
+  const [weight] = ratingWeights([92])
+  const model = buildTasteModel([{ ...loved(1, { genreIds: [878] }), weight }])
+  assert.ok(scoreMovie(model, movie(2, { genreIds: [878] })).value >
+    scoreMovie(model, movie(3, { genreIds: [35] })).value)
+})

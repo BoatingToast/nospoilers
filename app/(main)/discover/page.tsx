@@ -14,7 +14,7 @@ import DiscoverSection from '@/components/discover/DiscoverSection'
 import DiscoverFeatured, { type FeaturedFilm } from '@/components/discover/DiscoverFeatured'
 import Button from '@/components/ui/Button'
 import EmptyState from '@/components/ui/EmptyState'
-import PageHeader from '@/components/ui/PageHeader'
+import { GENRE_NAMES } from '@/services/dna'
 import SearchModal from '@/components/ui/SearchModal'
 import { curateDistinctMovieShelf } from '@/lib/movie-quality'
 import { getMovieGuide, guidePath } from '@/lib/movie-guides'
@@ -26,6 +26,14 @@ export const metadata = publicPageMetadata({
   description: 'Browse trending movies, new releases, top-rated films, and hidden gems. Discover drama, thriller, sci-fi, and comedy with spoiler controls on NoSpoilers.',
   path: '/discover',
 })
+
+const MOODS = [
+  { label: 'Wind down', query: 'intensity=2&adventure=3' },
+  { label: 'Keep me on edge', query: 'intensity=9' },
+  { label: 'Something short', query: 'runtime=2' },
+  { label: 'A big adventure', query: 'runtime=9&adventure=8' },
+  { label: 'Surprise me', query: 'adventure=10' },
+]
 
 const GENRE_ROWS = [
   { id: 18, label: 'Drama', guide: 'best-drama-movies' },
@@ -109,13 +117,15 @@ export default async function DiscoverPage() {
   ].filter(section => section.movies.length >= 4)
 
   // The lead shelf's top titles move into the featured stage, so they are not
-  // repeated in the rail directly beneath it. Short shelves feature one title.
+  // repeated in the rail directly beneath it. Leave at least two films in the shelf.
   const leadMovies = sections[0]?.movies ?? []
-  const featuredCount = leadMovies.length >= 8 ? 4 : 1
+  const featuredCount = Math.max(0, Math.min(5, leadMovies.length - 2))
   const featured: FeaturedFilm[] = leadMovies.slice(0, featuredCount).map(movie => ({
     id: movie.id,
     title: movie.title,
     posterPath: movie.poster_path,
+    backdrop: movie.backdrop_path,
+    genres: (movie.genre_ids ?? []).map(id => GENRE_NAMES[id]).filter(Boolean).slice(0, 2),
     year: formatYear(movie.release_date),
     rating: movie.vote_average > 0 ? formatRating(movie.vote_average) : null,
   }))
@@ -124,60 +134,66 @@ export default async function DiscoverPage() {
   ))
 
   return (
-    <div data-public-page="" className="mx-auto max-w-7xl px-4 pb-16 pt-8 sm:px-6 sm:pt-12 lg:pb-24">
-      <PageHeader
-        title="Discover movies"
-        description="Find movies to watch: trending films, acclaimed classics, and hidden gems. You control when synopsis, cast, and trailer details are revealed."
-        actions={<div className="w-full sm:w-64 xl:hidden"><SearchModal enableShortcut={false} /></div>}
-      />
+    <div data-public-page="" className="min-w-0 bg-[#090909] pb-20">
+      <h1 className="sr-only">Discover movies</h1>
+      <DiscoverFeatured films={featured} />
+      <div className="mx-auto w-[89%] max-w-[1500px]">
+        <div className="mt-5 sm:w-64 xl:hidden"><SearchModal enableShortcut={false} /></div>
+        <nav aria-label="Browse movies" className="flex items-center gap-6 overflow-x-auto whitespace-nowrap py-6 text-sm font-semibold text-ns-muted sm:gap-9">
+          <Link href="#moods" className="py-2 text-white">By mood</Link>
+          {rails.map(section => (
+            <Link key={section.title} href={`#rail-${section.title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}
+              className="py-2 transition-colors hover:text-white">{section.title}</Link>
+          ))}
+          <Link href="/my-recommendations#tonight" className="py-2 text-white">For you ↗</Link>
+        </nav>
 
-      <Link href="/find" className="mt-6 block rounded-2xl border border-ns-secondary/50 bg-ns-surface p-6 hover:border-ns-secondary">
-        <h2 className="font-display text-3xl">What was that movie? <span className="text-ns-secondary-readable">→</span></h2>
-        <p className="mt-2 text-ns-muted">Describe the scene you remember to find the title.</p>
-      </Link>
-      <Link href="/blend" className="group mt-7 flex items-center justify-between gap-4 rounded-2xl border border-ns-secondary/40 bg-ns-secondary/10 px-6 py-5 hover:border-ns-secondary">
-        <div>
-          <h2 className="font-display text-2xl">Film Blend</h2>
-          <p className="mt-1 text-sm text-ns-muted">Pick two favorites and find a third movie that connects them.</p>
+        <div className="space-y-12 lg:space-y-20">
+          {rails.slice(0, 1).map(section => <DiscoverSection key={section.title} {...section} />)}
+          <section id="moods" className="scroll-mt-24" aria-labelledby="moods-title">
+            <h2 id="moods-title" className="font-display text-3xl sm:text-4xl">What fits tonight?</h2>
+            <div className="mt-5 flex flex-wrap gap-3">
+              {MOODS.map(({ label, query }) => (
+                <Link key={label} href={`/my-recommendations?${query}#tonight`}
+                  className="rounded-full bg-white/10 px-5 py-3 font-semibold text-white transition-colors hover:bg-white hover:text-black">
+                  {label}
+                </Link>
+              ))}
+            </div>
+          </section>
+          <LumiShelf />
+          {rails.slice(1, 3).map(section => <DiscoverSection key={section.title} {...section} />)}
+          <FamilyNight />
+          {rails.slice(3).map(section => <DiscoverSection key={section.title} {...section} />)}
+          {sections.length === 0 && (
+            <EmptyState
+              title="More movies could not load"
+              description="We could not reach the movie catalog. Try again, or search for a specific title."
+              action={<Button href="/discover">Try again</Button>}
+            />
+          )}
         </div>
-        <span className="text-2xl text-ns-secondary-readable" aria-hidden>→</span>
-      </Link>
 
-      {sections.length === 0 ? (
-        <>
-          <div className="mt-8"><FamilyNight /></div>
-          <EmptyState
-          className="mt-10"
-          title="More movies could not load"
-          description="We could not reach the movie catalog. Try again, or search for a specific title."
-          action={<Button href="/discover">Try again</Button>}
-          />
-        </>
-      ) : (
-        <>
-          <div className="mt-8 lg:mt-10">
-            <DiscoverFeatured films={featured} />
-          </div>
-
-          <div className="mt-12 space-y-12 lg:mt-16 lg:space-y-16">
-            <LumiShelf />
-            <FamilyNight />
-            {rails.map(section => (
-              <DiscoverSection key={section.title} {...section} />
-            ))}
-          </div>
-        </>
-      )}
-
-      <p className="ns-reveal mt-14 max-w-2xl text-base leading-relaxed text-ns-muted lg:mt-20">
-        Looking for a personal starting point?{' '}
-        <Link
-          href="/movie-recommendations"
-          className="font-semibold text-ns-text underline decoration-ns-border-strong underline-offset-4 transition-colors hover:decoration-ns-text"
-        >
-          Learn how to find movie recommendations for your taste.
-        </Link>
-      </p>
+        <div className="mt-16 grid gap-6 border-t border-white/15 pt-10 sm:grid-cols-2">
+          <Link href="/find" className="group">
+            <h2 className="font-display text-2xl">What was that movie? →</h2>
+            <p className="mt-2 text-ns-muted">Describe a scene to find the title.</p>
+          </Link>
+          <Link href="/blend" className="group">
+            <h2 className="font-display text-2xl">Film Blend →</h2>
+            <p className="mt-2 text-ns-muted">Find a movie that connects two favorites.</p>
+          </Link>
+        </div>
+        <p className="ns-reveal mt-14 max-w-2xl text-base leading-relaxed text-ns-muted lg:mt-20">
+          Looking for a personal starting point?{' '}
+          <Link
+            href="/movie-recommendations"
+            className="font-semibold text-ns-text underline decoration-ns-border-strong underline-offset-4 transition-colors hover:decoration-ns-text"
+          >
+            Learn how to find movie recommendations for your taste.
+          </Link>
+        </p>
+      </div>
     </div>
   )
 }
