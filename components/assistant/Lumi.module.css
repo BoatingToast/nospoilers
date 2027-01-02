@@ -1,0 +1,76 @@
+.panel {
+  --ns-bg: 6 11 23;
+  --ns-surface: 10 17 32;
+  --ns-surface-2: 18 30 51;
+  --ns-surface-3: 27 46 71;
+  --ns-secondary: 117 224 251;
+  --ns-secondary-foreground: 4 21 34;
+  --ns-secondary-readable: 131 230 255;
+  --ns-text: 240 248 255;
+  --ns-muted: 170 190 211;
+  --ns-border: 43 62 86;
+  color: #eef7ff;
+  color-scheme: dark;
+  background: radial-gradient(ellipse at 50% 24%, #122846, transparent 55%), #080f1e;
+  border: 1px solid #36506c;
+  box-shadow: 0 24px 90px #0009, inset 0 1px #ffffff17;
+  border-radius: 26px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  container-type: inline-size;
+}
+.popup {
+  width:min(740px,calc(100vw - 3rem));
+  height:min(840px,calc(100dvh - 3rem - env(safe-area-inset-bottom)));
+}
+@media(max-width:639px) {
+  .popup {width:calc(100vw - 2rem);height:calc(100dvh - 2rem - env(safe-area-inset-bottom) - env(safe-area-inset-top));border-radius:22px}
+}
+.bar {display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid #b6deff1a}
+.bar h2 {font-size:20px;font-weight:650;letter-spacing:-.04em;flex:1}
+.bar a,.bar button {padding:8px;border-radius:10px;color:#b4cde6;font-size:13px}
+.bar a:hover,.bar button:hover {background:#ffffff10;color:white}
+.launch {display:flex;align-items:center;justify-content:center;gap:9px;background:linear-gradient(130deg,#102e49,#131733);color:#edfcff;font-weight:600;border:1px solid #66dfff99;box-shadow:0 6px 25px #03071666, inset 0 0 14px #54cbff20;border-radius:40px;padding:10px 16px}
+.core {width:29px;aspect-ratio:1;flex:none;position:relative;border-radius:50%;background:radial-gradient(ellipse at 42% 38%,white 0%,#7bf7ff 12%,#1677f4 36%,#241a64 63%,#9dfaff 75%);box-shadow:0 0 18px #34cfff75}
+.core::before,.core::after {content:'';position:absolute;inset:0;border-radius:50%;border:1px solid #a9feff;transform:rotate(35deg) scale(1.13,.57)}
+.core::after {transform:rotate(-40deg) scale(1.12,.62)}
+.home {text-align:center;max-width:590px;margin:auto}
+.home h3,.twin h3 {font-size:clamp(22px,5cqw,30px);letter-spacing:-.04em;font-weight:600;line-height:1.25}
+.home p,.twin p {font-size:13px;color:#aec3de;line-height:1.55;margin-top:6px}
+.orb {height:clamp(122px,24dvh,226px);width:100%;display:block;filter:drop-shadow(0 0 16px #289fff62)}
+.orb g {transform-origin:center;animation:orbit 24s linear infinite}
+.orb g:nth-of-type(2) {animation:orbit 16s linear infinite reverse}
+@keyframes orbit {to {transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.orb g{animation:none}}
+.grid {display:grid;grid-template-columns:1fr 1fr;gap:9px;margin:20px auto 0}
+.grid :is(a,button) {display:flex;align-items:center;gap:10px;border:1px solid #a5ccff30;background:linear-gradient(120deg,#78caff12,#9d94ff0a);border-radius:15px;text-align:left;padding:14px;font-size:14px;font-weight:550;line-height:1.35}
+.grid svg {color:#81e3ff;flex:none}
+.grid :is(a,button):hover {border-color:#81e3ff90;background:#19405a}
+.grid :is(a,button):nth-child(even) svg {color:#bfacff}
+.deck {padding:12px 16px 16px;border-top:1px solid #ffffff14;display:grid;grid-template-columns:minmax(0,1fr);gap:10px;max-height:54%;overflow:auto}
+.deck form {display:flex;align-items:center;background:#050c19;border-radius:18px;padding:5px;border:1px solid #456583}
+.deck form:focus-within {border-color:#78ddff;box-shadow:0 0 20px #44cbff12}
+.deck form button {border-radius:14px}
+.deck form button:disabled {background:#19324b;color:#98cae4}
+.deck textarea {color:white}
+.deck textarea::placeholder {color:#9eb4cd}
+.twin {max-width:560px;margin:auto}
+.twin label {display:block;margin:18px 0 12px}
+.twin strong {float:right;color:#99ebff}
+.twin input {width:100%;accent-color:#7ceaff;margin-top:10px}
+.modes {display:flex;flex-wrap:wrap;gap:6px}
+.modes button {padding:7px 10px;background:#152840;border-radius:20px;font-size:13px}
+.modes [aria-pressed=true] {background:#9beaff;color:#001f32}
+.result {padding:16px;margin:18px 0 10px;border:1px solid #365978;border-radius:18px;background:linear-gradient(120deg,#122d44,#161735)}
+.result a {display:block;font-size:20px;font-weight:600;margin-top:4px}
+.result small {font-family:monospace;letter-spacing:1px}
+.result button,.twin p a {color:#93e6ff;padding:8px 0;font-weight:600}
+@container (max-width:380px) {
+  .grid :is(a,button) {font-size:13px;padding:11px 8px;gap:6px}
+  .deck {padding:10px}
+  .bar {gap:4px;padding:9px 12px}
+  .bar button {padding:7px 5px;font-size:12px}
+}
+@media(max-height:720px){.orb{height:98px}.grid{margin-top:12px}}

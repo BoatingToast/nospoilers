@@ -4,38 +4,33 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { useSession } from 'next-auth/react'
-import { ArrowRightIcon, CloseIcon, TrashIcon } from '@/components/icons'
 import dynamic from 'next/dynamic'
+import s from './Lumi.module.css'
+import LumiCore from './LumiCore'
+import { ArrowRightIcon, CloseIcon, TrashIcon, MovieDnaIcon, WatchlistIcon, SearchIcon, RatingsIcon, FilmIcon } from '@/components/icons'
 import type { Reply } from './picks'
 import { isAccountRequest, type Proposal } from '@/lib/lumi-agent'
 import { extractTastes, refine, type Brief } from '@/lib/lumi'
 
 type PersonalReply = Reply & { brief?: Brief; changes?: string[]; anchorId?: number; proposal?: Proposal; links?: { title: string; href: string }[] }
 type Message = PersonalReply & { role: 'user' | 'assistant' }
-type ProContext = { avatarName: string; silhouette: string; energy: string; watchProgress: number }
+const TasteTwin = dynamic(() => import('./TasteTwin'))
 const PickFeedback = dynamic(() => import('./LumiTools').then(module => module.PickFeedback))
 const TrackPicks = dynamic(() => import('./LumiTools').then(module => module.TrackPicks))
 const TasteMemory = dynamic(() => import('./TasteMemory').then(module => module.TasteMemory))
 
-const Conversation = createContext<((context?: ProContext) => ReactNode) | null>(null)
+const TasteLab = dynamic(() => import('@/components/pro/taste/WhyDidILoveThat'))
+type Tool = 'chat' | 'twin' | 'taste' | 'demo'
+const OpenLab = createContext<(() => void) | null>(null)
 
-export function LumiConversation(context: ProContext) {
-  const renderChat = useContext(Conversation)
-  return renderChat?.(context) ?? null
-}
-
-function Spark() {
-  return (
-    <svg aria-hidden="true" width="26" height="26" viewBox="0 0 28 28" fill="currentColor">
-      <path d="M12 3Q13 13 23 15Q13 16 12 27Q10 16 1 15Q10 13 12 3M22 0Q22 6 28 6Q22 7 22 13Q21 7 16 6Q21 6 22 0"/>
-    </svg>
-  )
+export function OpenTasteLab() {
+  const openLab = useContext(OpenLab)
+  return <button className="mb-6 text-ns-secondary-readable" onClick={() => openLab?.()}>Explore why you loved a film with Lumi →</button>
 }
 
 export default function Lumi({ children }: { children: ReactNode }) {
   const { data, status } = useSession()
   const pathname = usePathname()
-  const full = pathname === '/pro/lumi'
   const owner = data?.user?.id
   const key = 'nospoilers-lumi-' + (owner ?? 'guest')
   const [loaded, setLoaded] = useState('')
@@ -47,8 +42,9 @@ export default function Lumi({ children }: { children: ReactNode }) {
   const log = useRef<HTMLDivElement>(null)
   const launcher = useRef<HTMLButtonElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
-  const visible = full || open
-  const live = full || data?.user.hasProAccess
+  const [view, setView] = useState<Tool>('chat')
+  const back = useRef<HTMLButtonElement>(null)
+  const contentArea = useRef<HTMLDivElement>(null)
   const currentMovie = pathname.match(/^\/movie\/(\d+)$/)?.[1]
   const ready = loaded === key && status !== 'loading'
 
@@ -82,12 +78,16 @@ export default function Lumi({ children }: { children: ReactNode }) {
   }, [key, ready, messages])
 
   useEffect(() => {
-    if (visible && log.current) log.current.scrollTop = log.current.scrollHeight
-  }, [messages, busy, visible, full])
+    if (open && log.current && messages.length) log.current.scrollTop = log.current.scrollHeight
+  }, [messages, busy, open, view])
 
   useEffect(() => {
-    if (!open || full) return
-    input.current?.focus()
+    if (!open) return
+    if (view === 'chat') input.current?.focus({ preventScroll: true })
+    if (view !== 'chat') {
+      contentArea.current?.scrollTo(0, 0)
+      back.current?.focus()
+    }
     function escape(event: KeyboardEvent) {
       if (event.key === 'Escape' && !event.defaultPrevented) {
         closePanel()
@@ -95,7 +95,17 @@ export default function Lumi({ children }: { children: ReactNode }) {
     }
     window.addEventListener('keydown', escape)
     return () => window.removeEventListener('keydown', escape)
-  }, [open, full])
+  }, [open, view])
+
+  useEffect(() => {
+    const url = new URL(window.location.href)
+    const tool = url.searchParams.get('lumi')
+    if (tool !== 'chat' && tool !== 'demo') return
+    setView(tool)
+    setOpen(true)
+    url.searchParams.delete('lumi')
+    window.history.replaceState(window.history.state, '', url)
+  }, [pathname])
 
   function closePanel() {
     setOpen(false)
@@ -128,9 +138,14 @@ export default function Lumi({ children }: { children: ReactNode }) {
     }
   }
 
-  async function send(text: string, context?: ProContext) {
+  async function send(text: string) {
     const content = text.trim()
     if (!ready || busy || !content) return
+    if (/^(?:open |show )?taste (?:twin|lab)[!.]?$/i.test(content)) {
+      setView(/twin/i.test(content) ? 'twin' : 'taste')
+      setDraft('')
+      return
+    }
     const next: Message[] = [...messages.slice(-38), { role: 'user', content }]
     setMessages(next)
     setDraft('')
@@ -153,9 +168,9 @@ export default function Lumi({ children }: { children: ReactNode }) {
     let reply: PersonalReply
     try {
       const tool = /^(find a movie:|use my ratings|more like |similar to )/i.test(content)
-      const generalChat = live && /^(who |explain |tell me about|what is |how does |can you explain)/i.test(content)
+      const generalChat = !!owner && /^(who |explain |tell me about|what is |how does |can you explain)/i.test(content)
       const personal = owner && !generalChat && !/^(find a movie:|more like (?!this)|similar to )/i.test(content) &&
-        (!live || fresh || movie || prior || followUp || /watch\s?list|double feature|recommend|what should i watch|i (love|hate|prefer)|remember|too (slow|serious)|under \d/i.test(content))
+        (fresh || movie || prior || followUp || /watch\s?list|double feature|recommend|what should i watch|i (love|hate|prefer)|remember|too (slow|serious)|under \d/i.test(content))
       if (tracking && last?.brief && /^(?:track (?:this|daily)|keep (?:an eye out|looking)|notify me|alert me|let me know)(?: daily| about (?:these|this)| when (?:there are )?more(?: match(?:es)?)?)?[!.]?$/i.test(content)) {
         reply = {
           content: 'Review your search below. Choose Track daily to turn on alerts.',
@@ -181,7 +196,7 @@ export default function Lumi({ children }: { children: ReactNode }) {
         const { similarMovies } = await import('./picks')
         if (signal.aborted) return
         reply = await similarMovies(Number(currentMovie), 'this movie', seen, signal)
-      } else if (!live || tool) {
+      } else if (!owner || tool) {
         const brief = refine(prior ?? { tastes: [] }, content)
         const requestText = tool ? content : [
           content, ...brief.tastes.filter(key => !key.startsWith('-')), brief.limit && 'under ' + brief.limit + ' min',
@@ -192,7 +207,7 @@ export default function Lumi({ children }: { children: ReactNode }) {
       } else {
         const response = await fetch('/api/pro/concierge', {
           method: 'POST', signal, headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ context, messages: next.slice(-12).map(({ role, content }) => ({ role, content: content.slice(0, 1200) })) }),
+          body: JSON.stringify({ messages: next.slice(-12).map(({ role, content }) => ({ role, content: content.slice(0, 1200) })) }),
         })
         const payload = await response.json()
         if (response.ok && payload.message) reply = { content: payload.message }
@@ -224,19 +239,29 @@ export default function Lumi({ children }: { children: ReactNode }) {
   if (owner && latest?.films?.length && !latest.proposal) {
     prompts.unshift('Add #1 to my watchlist', 'Save these to a new collection called Movie night')
   }
-  const chat = (context?: ProContext) => (
+  function chat() {
+    return (
     <>
-      <div ref={log} role="log" aria-label="Conversation with Lumi" className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-5 text-sm leading-relaxed">
-        <div className="rounded-2xl rounded-tl-sm bg-ns-surface-2 px-4 py-3">
-          {owner ? 'Try “Find three movies under two hours from my watchlist and make a collection called Friday”. You’ll review changes here.' : 'Tell me a mood or try “More like Arrival” for a spoiler-free pick.'}
-          {live && !full && <Link href="/pro/lumi" onClick={() => setOpen(false)} className="mt-2 block font-semibold text-ns-secondary-readable">Open full chat →</Link>}
-        </div>
+      <div ref={log} role="log" aria-label="Conversation with Lumi" className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-4 text-sm leading-relaxed sm:p-6">
+        {ready && messages.length === 0 && <div className={s.home}>
+          <LumiCore />
+          <h3>What’s on your mind?</h3>
+          <p>{owner ? 'Plan a night, explore your taste or manage your library.' : 'Tell me a mood or try a sample movie night.'}</p>
+          <div className={s.grid}>
+            <button onClick={() => setView('twin')}><MovieDnaIcon size={20} />Taste Twin</button>
+            <button onClick={() => void send(currentMovie ? 'More like this' : 'Pick for tonight')}><FilmIcon size={20} />{currentMovie ? 'More like this' : 'Pick for tonight'}</button>
+            {owner ? <button onClick={() => void send('My watchlist')}><WatchlistIcon size={20} />My watchlist</button>
+              : <button onClick={() => { setDraft('Find a movie: '); input.current?.focus() }}><SearchIcon size={20} />Find a movie</button>}
+            {owner ? <button onClick={() => setView('taste')}><RatingsIcon size={20} />Taste Lab</button>
+              : <Link href="/login" onClick={closePanel}><RatingsIcon size={20} />Sign in</Link>}
+          </div>
+        </div>}
         {ready && messages.map((message, index) => (
           <div key={index} className={message.role === 'user' ? 'ml-auto w-fit max-w-[88%] rounded-2xl rounded-br-sm bg-ns-secondary px-4 py-3 text-ns-secondary-foreground' : 'space-y-2'}>
             <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{message.content}</p>
             {message.films?.map((film, position) => (
               <div key={film.id} className="space-y-1.5">
-                <Link href={`/movie/${film.id}`} onClick={() => setOpen(false)} className="flex items-center justify-between gap-2 rounded-xl border border-ns-border bg-ns-surface-2 p-3 hover:border-ns-secondary">
+                <Link href={`/movie/${film.id}`} onClick={closePanel} className="flex items-center justify-between gap-2 rounded-xl border border-ns-border bg-ns-surface-2 p-3 hover:border-ns-secondary">
                   <span>{owner && (message.films?.length ?? 0) > 1 && <span className="mr-2 text-xs text-ns-muted">#{position + 1}</span>}<strong>{film.title}</strong> {film.year || ''}
                     {film.detail && <span className="block text-xs leading-5 text-ns-muted">{film.detail}</span>}
                   </span>
@@ -248,7 +273,7 @@ export default function Lumi({ children }: { children: ReactNode }) {
             {owner && index === messages.length - 1 && message.brief && !message.anchorId && !message.proposal && message.films &&
               <TrackPicks brief={message.brief} seen={messages.flatMap(entry => entry.films?.map(film => film.id) ?? [])} />}
             {message.links?.map(link => <Link key={link.href} className="block font-medium underline" href={link.href}
-              onClick={() => setOpen(false)}>{link.title} →</Link>)}
+              onClick={closePanel}>{link.title} →</Link>)}
             {owner && message.proposal && <div className="space-y-2 rounded-2xl border border-ns-secondary p-3">
               <strong className="block [overflow-wrap:anywhere]">{message.proposal.summary}</strong>
               {index === messages.length - 1 ? <>
@@ -265,58 +290,66 @@ export default function Lumi({ children }: { children: ReactNode }) {
         ))}
         {busy && <p role="status" className="text-ns-secondary-readable">Lumi is thinking…</p>}
       </div>
-      <div className="space-y-3 border-t border-ns-border p-4">
-        {visible && ready && owner && <TasteMemory key={owner} changes={changes} />}
-        <div className="flex gap-2 overflow-x-auto whitespace-nowrap pb-1">
-          {prompts.map(prompt => (
-            <button key={prompt} disabled={!ready || busy} onClick={() => void send(prompt, context)} className="rounded-full bg-ns-surface-2 px-3 py-2 text-xs font-semibold hover:bg-ns-surface-3 disabled:opacity-50">{prompt}</button>
+      <div className={s.deck}>
+        {open && ready && owner && <TasteMemory onReview={() => setView('taste')} key={owner} changes={changes} />}
+        <div className="flex min-w-0 gap-2 overflow-x-auto whitespace-nowrap pb-1">
+          {prompts.filter(prompt => messages.length || !['My watchlist', 'Pick for tonight', 'More like this'].includes(prompt)).map(prompt => (
+            <button key={prompt} disabled={!ready || busy} onClick={() => void send(prompt)} className="rounded-full bg-ns-surface-2 px-3 py-2 text-xs font-semibold hover:bg-ns-surface-3 disabled:opacity-50">{prompt}</button>
           ))}
-          {full && messages.length > 0 && <button disabled={busy} className="px-2 text-xs" onClick={() => setMessages([])}>Clear conversation</button>}
-          <button disabled={busy || !ready} onClick={() => { setDraft('Find a movie: '); input.current?.focus() }} className="rounded-full bg-ns-surface-2 px-3 py-2 text-xs font-semibold hover:bg-ns-surface-3">Find a movie</button>
+          {(messages.length > 0) && <button disabled={busy || !ready} onClick={() => { setDraft('Find a movie: '); input.current?.focus() }} className="rounded-full bg-ns-surface-2 px-3 py-2 text-xs font-semibold hover:bg-ns-surface-3">Find a movie</button>}
         </div>
-        <form onSubmit={event => { event.preventDefault(); void send(draft, context) }} className="flex items-center rounded-2xl bg-ns-bg p-1.5 ring-1 ring-ns-border focus-within:ring-ns-secondary-readable">
+        <form onSubmit={event => { event.preventDefault(); void send(draft) }} className="flex items-center rounded-2xl bg-ns-bg p-1.5 ring-1 ring-ns-border focus-within:ring-ns-secondary-readable">
           <textarea ref={input} rows={1} aria-label="Message Lumi" maxLength={900} value={ready ? draft : ''}
             onChange={event => setDraft(event.target.value)}
             onKeyDown={event => {
               if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
                 event.preventDefault()
-                void send(draft, context)
+                void send(draft)
               }
             }}
-            placeholder="Ask Lumi…" className="min-w-0 flex-1 resize-none bg-transparent px-3 py-2 text-base outline-none" />
+            placeholder="Ask Lumi anything about movies…" className="min-w-0 flex-1 resize-none bg-transparent px-3 py-2 text-base outline-none" />
           <button aria-label="Send message" disabled={!ready || busy || !draft.trim()} className="grid size-11 place-items-center rounded-xl bg-ns-secondary text-ns-secondary-foreground disabled:bg-ns-surface-3 disabled:text-ns-muted">
             <ArrowRightIcon className="-rotate-90" size={19} />
           </button>
         </form>
       </div>
     </>
-  )
+    )
+  }
 
   return (
-    <Conversation.Provider value={chat}>
+    <OpenLab.Provider value={() => { setView('taste'); setOpen(true) }}>
       {children}
-      {!full && (
-        <div className="fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] right-4 z-40 sm:bottom-6 sm:right-6 print:hidden">
+        <div className="fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] right-4 z-[80] sm:bottom-6 sm:right-6 print:hidden">
           {open && (
-            <section role="dialog" aria-label="NoSpoilers assistant" className="flex h-[min(580px,calc(100dvh-3rem-env(safe-area-inset-bottom)))] w-[min(390px,calc(100vw-2rem))] flex-col overflow-hidden rounded-3xl border border-ns-border bg-ns-surface shadow-2xl">
-              <header className="flex items-center gap-3 border-b border-ns-border bg-gradient-to-r from-ns-secondary/20 to-ns-surface px-4 py-3">
-                <span className="text-ns-secondary-readable"><Spark /></span>
-                <div className="flex-1">
-                  <h2 className="font-display text-xl font-bold">Lumi</h2>
-                  <p className="text-xs text-ns-muted">NoSpoilers assistant</p>
-                </div>
-                {messages.length > 0 && <button aria-label="Clear conversation" disabled={busy} onClick={() => setMessages([])} className="grid size-10 place-items-center rounded-full text-ns-muted hover:bg-ns-surface-3"><TrashIcon size={17} /></button>}
-                <button aria-label="Close Lumi" onClick={closePanel} className="grid size-10 place-items-center rounded-full hover:bg-ns-surface-3"><CloseIcon size={20} /></button>
+            <section role="dialog" aria-label="NoSpoilers assistant" className={s.panel + ' ' + s.popup}>
+              <header className={s.bar}>
+                <span className={s.core} aria-hidden="true" />
+                <h2>Lumi</h2>
+                {view === 'chat' && messages.length > 0 && <>
+                  <button onClick={() => setView('twin')}>Taste Twin</button>
+                  {owner && <button onClick={() => setView('taste')}>Taste Lab</button>}
+                </>}
+                {view !== 'chat' && <button ref={back} onClick={() => setView('chat')}>← Chat</button>}
+                {messages.length > 0 && view === 'chat' && <button aria-label="Clear conversation" disabled={busy} onClick={() => setMessages([])}><TrashIcon size={17} /></button>}
+                <button aria-label="Close Lumi" onClick={closePanel}><CloseIcon size={20} /></button>
               </header>
-              {chat()}
+              {view === 'chat' ? chat() : (
+                <div ref={contentArea} className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 text-sm sm:p-7">
+                  {view === 'twin'
+                    ? <TasteTwin key={key} member={!!owner} close={closePanel} />
+                    : owner && ready
+                      ? <TasteLab key={key + view} userId={owner} demo={view === 'demo'} onDemo={() => setView('demo')} />
+                      : <Link href="/login" onClick={closePanel}>Sign in to open Taste Lab →</Link>}
+                </div>
+              )}
             </section>
           )}
-          <button ref={launcher} aria-label="Ask Lumi, NoSpoilers assistant" aria-expanded={open} onClick={() => setOpen(true)}
-            className={open ? 'hidden' : 'flex min-h-12 min-w-12 items-center justify-center gap-2 rounded-full bg-ns-secondary p-3 font-bold text-ns-secondary-foreground shadow-lg ring-1 ring-ns-secondary-readable/50 transition hover:bg-ns-secondary-hover sm:px-5'}>
-            <Spark /><span className="hidden sm:inline">Ask Lumi</span>
+          <button ref={launcher} aria-label="Ask Lumi, NoSpoilers assistant" aria-expanded={open} onClick={() => { setView('chat'); setOpen(true) }}
+            className={open ? 'hidden' : s.launch}>
+            <span className={s.core} /><span className="hidden sm:inline">Ask Lumi</span>
           </button>
         </div>
-      )}
-    </Conversation.Provider>
+    </OpenLab.Provider>
   )
 }

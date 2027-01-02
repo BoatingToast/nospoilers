@@ -12,7 +12,7 @@ These are recurring tendencies, not a reliable way to identify whether a person 
 
 ## Applied to this screen
 
-- Give Tonight Mode the strongest contrast and a single primary action. Keep Lumi and Double Feature adjacent because they also help choose a film.
+- Give Tonight Mode the strongest contrast and a single primary action. Keep Lumi in its site-wide bottom-right widget.
 - Use the existing Bebas display face for the lobby title and Tonight Mode. Keep the existing body and heading fonts for readable tool names and descriptions.
 - Keep the navy canvas and use the existing warm text color for one flat feature panel. Limit purple to small brand accents.
 - Present Identity Forge, Taste Lab, and Spoiler Field as a directory with aligned descriptions and thin rules. Each whole row is a link.

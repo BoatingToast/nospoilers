@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { requireProMember } from '@/lib/pro-session'
+import { requireLumiMember } from '@/lib/lumi-session'
 import { enforceRateLimit } from '@/lib/rate-limit'
 import { tasteAiConfigured } from '@/services/taste-llm'
 import {
@@ -17,7 +17,7 @@ const PRIVATE = { 'Cache-Control': 'private, no-store' }
 // Everything the Taste Lab experience needs to run in the browser: rated films
 // and candidates with their taste facets, plus any saved profile.
 export async function GET(request: Request) {
-  const member = await requireProMember()
+  const member = await requireLumiMember()
   if ('denied' in member) return member.denied
 
   const demo = new URL(request.url).searchParams.get('demo') === '1'
@@ -36,7 +36,7 @@ export async function GET(request: Request) {
 // PUT /api/pro/taste-reasons
 // Explicit save of what the member taught Taste Lab this session.
 export async function PUT(request: Request) {
-  const member = await requireProMember()
+  const member = await requireLumiMember()
   if ('denied' in member) return member.denied
 
   const limited = await enforceRateLimit(request, {
@@ -64,7 +64,7 @@ export async function PUT(request: Request) {
 // DELETE /api/pro/taste-reasons
 // Forget the saved profile and restore the preferences it replaced.
 export async function DELETE() {
-  const member = await requireProMember()
+  const member = await requireLumiMember()
   if ('denied' in member) return member.denied
 
   try {

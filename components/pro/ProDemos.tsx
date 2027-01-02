@@ -83,42 +83,6 @@ function TonightDemo({ step }: { step: number }) {
   )
 }
 
-// ─── Lumi ─────────────────────────────────────────────────────────────────────
-
-function LumiDemo({ step }: { step: number }) {
-  return (
-    <div className="flex h-full flex-col justify-end gap-3">
-      <p className="ml-auto max-w-[85%] animate-fade-up rounded-2xl rounded-br-md bg-ns-surface-3 px-4 py-3 text-base leading-relaxed text-ns-text">
-        Something warm and funny, under two hours.
-      </p>
-      {step === 1 && (
-        <div className="flex w-fit animate-fade-up items-center gap-1.5 rounded-2xl bg-ns-surface-2 px-4 py-4">
-          {[0, 1, 2].map(dot => (
-            <span key={dot} className="h-1.5 w-1.5 animate-pulse rounded-full bg-ns-muted" style={{ animationDelay: `${dot * 140}ms` }} />
-          ))}
-        </div>
-      )}
-      {step >= 2 && (
-        <p className="max-w-[92%] animate-fade-up text-base leading-relaxed text-ns-text">
-          Try <span className="font-semibold">Paper Lanterns</span>. It is light, quick, and easy to share. I will leave the plot to the film.
-        </p>
-      )}
-      {step >= 3 && (
-        <div className="flex animate-fade-up items-center gap-3 rounded-2xl bg-ns-surface-2 p-3">
-          <div className={`aspect-[2/3] h-14 flex-shrink-0 rounded-md ${FILMS.lanterns.tile}`} />
-          <div className="min-w-0">
-            <p className="truncate font-heading text-base font-bold text-ns-text">{FILMS.lanterns.title}</p>
-            <p className="truncate text-sm text-ns-muted">{FILMS.lanterns.meta}</p>
-          </div>
-          <span className="ml-auto inline-flex flex-shrink-0 items-center gap-1.5 text-sm font-semibold text-ns-success">
-            <CheckIcon size={14} /> Plot-free
-          </span>
-        </div>
-      )}
-    </div>
-  )
-}
-
 // ─── Identity Forge ───────────────────────────────────────────────────────────
 
 const LOOKS = [
@@ -306,7 +270,6 @@ function TheaterDemo({ step }: { step: number }) {
 
 export const PRO_DEMOS = {
   tonight: { steps: TONIGHT_STEPS.length, Demo: TonightDemo },
-  lumi: { steps: 4, Demo: LumiDemo },
   identity: { steps: LOOKS.length, Demo: IdentityDemo },
   'double-feature': { steps: PAIRS.length, Demo: DoubleDemo },
   'taste-lab': { steps: TASTE_NOTES.length, Demo: TasteDemo },

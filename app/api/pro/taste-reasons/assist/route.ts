@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { requireProMember } from '@/lib/pro-session'
+import { requireLumiMember } from '@/lib/lumi-session'
 import { enforceRateLimit } from '@/lib/rate-limit'
 import { isFacetId } from '@/lib/taste/engine'
 import {
@@ -55,7 +55,7 @@ function parseHypotheses(value: unknown): HypothesisSpec[] | null {
 // Wording and free-text reading. Structure in, validated language out. The
 // `source` field says whether a live model or the built-in wording produced it.
 export async function POST(request: Request) {
-  const member = await requireProMember()
+  const member = await requireLumiMember()
   if ('denied' in member) return member.denied
 
   const body = await request.json().catch(() => null) as Record<string, unknown> | null

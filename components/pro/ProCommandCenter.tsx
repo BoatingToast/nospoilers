@@ -2,7 +2,6 @@
 
 import dynamic from 'next/dynamic'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { LumiConversation } from '@/components/assistant/Lumi'
 import Badge from '@/components/ui/Badge'
 import Button from '@/components/ui/Button'
 import Input from '@/components/ui/Input'
@@ -27,7 +26,7 @@ const ProCharacterScene = dynamic(() => import('@/components/pro/ProCharacterSce
   ),
 })
 
-type ConsoleMode = 'forge' | 'lumi' | 'shield'
+type ConsoleMode = 'forge' | 'shield'
 // Character colors are the viewer's saved data and feed WebGL, so they stay as hex.
 const DEFAULT_CHARACTER: CharacterConfig = {
   skin: '#b76e52',
@@ -301,43 +300,6 @@ export default function ProCommandCenter({ mode, userId }: { mode: ConsoleMode; 
               <CheckIcon size={16} /> {saveLabel}
             </Button>
             <p className="mt-3 text-center text-sm text-ns-muted">Your identity is saved on this device.</p>
-          </aside>
-        </div>
-      )}
-
-      {mode === 'lumi' && (
-        <div className="grid lg:grid-cols-[minmax(0,1fr)_340px]">
-          <div className="flex h-[min(720px,calc(100svh-6rem))] min-h-[560px] min-w-0 flex-col">
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ns-border px-5 py-4 sm:px-8 sm:py-5">
-              <div className="min-w-0">
-                <h2 className="font-heading text-xl font-bold text-ns-text">Lumi, your cinema companion</h2>
-                <p className="mt-0.5 text-sm text-ns-muted">Taste-aware. Decisive. Plot-blind by design.</p>
-              </div>
-              <div className="flex items-center gap-1">
-                {fullscreenButton}
-              </div>
-            </div>
-
-            <LumiConversation
-              avatarName={avatarName}
-              silhouette={optionLabel(SILHOUETTES, config.silhouette)}
-              energy={optionLabel(ENERGIES, config.energy)}
-              watchProgress={progress}
-            />
-          </div>
-
-          <aside className="hidden border-l border-ns-border p-8 lg:block">
-            <h3 className="font-heading text-lg font-bold text-ns-text">What Lumi works from</h3>
-            <dl className="mt-4 divide-y divide-ns-border">
-              <div className="py-4">
-                <dt className="text-sm text-ns-muted">Conversation context</dt>
-                <dd className="mt-1 font-semibold text-ns-text">Your chat, identity and spoiler settings</dd>
-              </div>
-              <div className="py-4">
-                <dt className="text-sm text-ns-muted">Plot details</dt>
-                <dd className="mt-1 inline-flex items-center gap-2 font-semibold text-ns-success"><LockIcon size={15} /> Blocked by default</dd>
-              </div>
-            </dl>
           </aside>
         </div>
       )}
