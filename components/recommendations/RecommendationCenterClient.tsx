@@ -157,12 +157,12 @@ function SectionShelf({ items, section, topTraits }: ShelfProps) {
 
 // ─── Main client ──────────────────────────────────────────────────────────────
 
-export default function RecommendationCenterClient() {
+export default function RecommendationCenterClient({ initialMood = DEFAULT_RECOMMENDATION_MOOD }: { initialMood?: RecommendationMood }) {
   const { data: session } = useSession()
   const [personas, setPersonas] = useState<RecPersona[]>([])
   const [recommendations, setRecommendations] = useState<RecommendationState>({ status: 'loading' })
   const [recRequest, setRecRequest] = useState(0)
-  const [activeMood, setActiveMood] = useState<RecommendationMood>(DEFAULT_RECOMMENDATION_MOOD)
+  const [activeMood, setActiveMood] = useState<RecommendationMood>(initialMood)
   const [perLoading, setPerLoading] = useState(true)
   const [, startTransition] = useTransition()
 
@@ -263,8 +263,8 @@ export default function RecommendationCenterClient() {
           }
         />
 
-        <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_22rem]">
-          <MoodControls onApply={handleMoodApply} loading={recLoading} />
+        <div id="tonight" className="scroll-mt-24 grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_22rem]">
+          <MoodControls initialMood={initialMood} onApply={handleMoodApply} loading={recLoading} />
           <RecAccuracyWidget />
         </div>
       </div>

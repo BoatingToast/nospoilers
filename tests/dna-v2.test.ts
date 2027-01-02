@@ -3,7 +3,7 @@ import test from 'node:test'
 // Node 22 runs this erasable TypeScript test directly. The .ts suffix is
 // required at runtime even though the app's bundler normally omits it.
 // @ts-expect-error explicit TypeScript extension is intentional for node:test
-import { analyzeReviewTraits, calculateRatingAffinities, computeDeterministicDNA, NEUTRAL_DNA } from '../services/dna-v2.ts'
+import { dnaAlignment, analyzeReviewTraits, calculateRatingAffinities, computeDeterministicDNA, NEUTRAL_DNA } from '../services/dna-v2.ts'
 import type { DNAScores } from '../types'
 
 function vibe(overrides: Partial<DNAScores>): DNAScores {
@@ -67,4 +67,18 @@ test('review trait evidence stays on the DNA 1–10 scale', () => {
   for (const value of Object.values(traits)) {
     assert.ok(value >= 1 && value <= 10)
   }
+})
+
+test('similar high ratings keep their influence on Movie DNA', () => {
+  const rating = { score: 95, vibe: vibe({ actionScore: 9 }) }
+  const profile = computeDeterministicDNA({ baseline: NEUTRAL_DNA, ratings: Array(30).fill(rating), topFive: [] })
+  assert.ok(profile.actionScore > 7)
+})
+
+test('personal DNA prefers aligned traits, with a neutral cold start and a bounded effect', () => {
+  const action = vibe({ actionScore: 9 })
+  assert.equal(dnaAlignment(NEUTRAL_DNA, action), 0)
+  assert.ok(dnaAlignment(action, action) > dnaAlignment(action, vibe({ actionScore: 2 })))
+  const extreme = vibe({ actionScore: 10, suspenseScore: 10, darknessScore: 10 })
+  assert.ok(dnaAlignment(extreme, extreme) <= 0.4)
 })

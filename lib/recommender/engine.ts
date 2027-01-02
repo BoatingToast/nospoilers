@@ -122,16 +122,18 @@ const MIN_CONNECTION = 0.3
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value))
 const rankWeight = (rank: number) => 1 / Math.log2(rank + 2)
 
-/**
- * Turn 1-100 ratings into signed preferences on the member's own scale. With a
- * short history a neutral 62 anchors the scale; later their own average does.
- */
+/** Keep absolute likes and dislikes meaningful even with a narrow rating range. */
 export function ratingWeights(scores: number[]): number[] {
-  const prior = 5
-  const mean = (scores.reduce((sum, score) => sum + score, 0) + 62 * prior) / (scores.length + prior)
-  const variance = scores.reduce((sum, score) => sum + (score - mean) ** 2, 0) / Math.max(scores.length, 1)
-  const spread = Math.max(14, Math.sqrt(variance) * 1.4)
-  return scores.map(score => clamp((score - mean) / spread, -1, 1))
+  const mean = scores.reduce((sum, score) => sum + score, 0) / Math.max(1, scores.length)
+  const variance = scores.reduce((sum, score) => sum + (score - mean) ** 2, 0) / Math.max(1, scores.length)
+  const spread = Math.max(8, Math.sqrt(variance))
+  // A member's scale is informative only when they use different scores.
+  const relativeShare = Math.min(0.7, Math.max(0, scores.length - 2) * 0.1) * Math.min(1, variance / 64)
+  return scores.map(score => {
+    const absolute = clamp((score - 60) / 35, -1, 1)
+    const relative = clamp((score - mean) / spread, -1, 1)
+    return absolute * (1 - relativeShare) + relative * relativeShare
+  })
 }
 
 /** Average rating pulled toward the catalog mean until enough people voted. */
@@ -185,11 +187,11 @@ export function buildTasteModel(evidence: TasteEvidence[], context: MovieFacts[]
     }
   })
 
-  // Judge a genre against the person's overall average, not against zero:
-  // otherwise five favourites would make every genre they touch look loved.
+  // Shrink sparse observations toward neutral. A genre cannot earn a
+  // positive signal from dislikes alone, even for a very harsh rater.
   const average = evidence.reduce((sum, item) => sum + item.weight, 0) / Math.max(evidence.length, 1)
   const genreAffinity = new Map([...genreTotals].map(([id, { total, count }]) => [id, {
-    signal: (total - average * count) / (count + 4) + 0.25 * count / (evidence.length + 4),
+    signal: (total - average * Math.abs(total) * 0.65) / (count + 4),
     count,
   }]))
 
@@ -288,7 +290,7 @@ export function scoreMovie(model: TasteModel, movie: MovieFacts): TasteScore {
     }
   })
 
-  const genreSignals = [...candidate.genres].map(id => model.genreAffinity.get(id)?.signal ?? -0.05)
+  const genreSignals = [...candidate.genres].map(id => model.genreAffinity.get(id)?.signal ?? 0)
   // Links saturate: a tenth reason to like a film adds less than the first.
   // `readers` is what the film graph adds on top of the connections.
   const extra = ({ links, graph }: typeof loved) => Math.log1p(links + graph) - Math.log1p(links)

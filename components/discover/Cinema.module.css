@@ -1,0 +1,115 @@
+.stage {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  color: white;
+  background: #090909;
+}
+.scene, .stage::before {
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  opacity: 0;
+  transition: opacity .8s ease, transform .65s ease-out;
+}
+.scene[data-active=true] { opacity: .85 }
+.stage::before {
+  content: '';
+  z-index: -1;
+  opacity: 1;
+  background: linear-gradient(0deg,#090909,transparent 40%),
+    linear-gradient(90deg,rgba(5,5,5,.94),rgba(5,5,5,.54) 42%,rgba(5,5,5,.14) 75%,rgba(5,5,5,.46));
+}
+.interior {
+  width: min(89%, 1500px);
+  margin: auto;
+  display: grid;
+  grid-template-columns: 45% 55%;
+  align-items: center;
+  padding: clamp(42px,5vw,86px) 0 32px;
+}
+.copy { z-index: 2; text-shadow: 0 4px 35px #0009 }
+.copy h2 {
+  font-size: clamp(3.25rem,6.3vw,7.6rem);
+  font-weight: 650;
+  line-height: .99;
+  letter-spacing: -.055em;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+  margin: 22px 0;
+}
+.actions, .controls { display: flex; align-items: center; gap: 12px }
+.actions { flex-wrap: wrap; margin-top: 34px; text-shadow: none }
+.actions a, .controls > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 99px;
+  background: #16161680;
+  backdrop-filter: blur(16px);
+  box-shadow: inset 0 0 0 1px #ffffff38;
+  transition: background .25s, scale .35s cubic-bezier(.2,.9,.3,1.35);
+}
+.actions a { gap: 12px; padding: 0 23px; min-height: 50px; font-size: 15px; font-weight: 650 }
+.actions a:first-child { background: white; color: #111 }
+.actions a:hover, .controls > button:hover { background: #ffffff38; scale: 1.04 }
+.actions a:first-child:hover { background: #eee }
+.orbit {
+  position: relative;
+  perspective: 1100px;
+  width: 100%;
+  aspect-ratio: 1.43;
+  touch-action: pan-y pinch-zoom;
+  user-select: none;
+  transition: transform .55s ease-out;
+}
+.poster {
+  position: absolute;
+  width: 43%;
+  aspect-ratio: 2/3;
+  left: 28.5%;
+  top: 4%;
+  transition: transform .72s cubic-bezier(.2,.85,.25,1.09), opacity .5s, filter .5s;
+  transform: translateZ(-280px) scale(.65);
+  opacity: 0;
+  pointer-events: none;
+}
+.poster > * {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  overflow: hidden;
+  border-radius: 4%;
+  box-shadow: 0 26px 48px #0009, 0 4px 10px #0005;
+}
+.poster > *::after { content: ''; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 1px 2px #ffffff66 }
+.poster:is([data-slot="0"],[data-slot="1"],[data-slot="-1"]) { opacity: 1; pointer-events: auto }
+.poster[data-slot="0"] { z-index: 2; transform: translateZ(20px) }
+.poster[data-slot="-1"] { transform: translateX(-78%) rotateY(32deg) rotateZ(-5deg) scale(.77) }
+.poster[data-slot="1"] { transform: translateX(78%) rotateY(-32deg) rotateZ(5deg) scale(.77) }
+.poster:not([data-slot="0"]) { filter: brightness(.68) }
+.poster:hover { filter: brightness(1.08) }
+.controls { grid-column: 2; justify-content: center; margin-top: 24px }
+.controls button { height: 44px; min-width: 44px }
+.controls div button { min-width: 25px; padding: 0 4px }
+.controls span { display: block; width: 17px; height: 3px; border-radius: 3px; background: #ffffff59; transition: width .4s }
+.controls [aria-pressed=true] span { width: 42px; background: white }
+@media (max-width: 760px) {
+  .interior { grid-template-columns: 100%; padding: 28px 0 18px }
+  .orbit { grid-row: 1; max-width: 470px; margin: auto }
+  .copy { margin-top: 28px; text-align: center }
+  .copy h2 { font-size: clamp(2.4rem,9vw,4rem); margin: 12px 0 16px }
+  .copy > div > div, .actions { justify-content: center }
+  .actions { margin-top: 22px; gap: 8px }
+  .actions a { padding: 0 13px; font-size: 14px; min-height: 46px }
+  .controls { grid-column: 1; margin-top: 18px }
+  .stage::before { background: linear-gradient(0deg,#090909 8%,#090909db 41%,#09090922 90%) }
+}
+@media (prefers-reduced-motion: no-preference) and (pointer: fine) {
+  .stage:hover .scene { transform: scale(1.05) translate(var(--dx,0),var(--dy,0)) }
+  .stage:hover .orbit { transform: translate(calc(-1 * var(--dx,0)),calc(-1 * var(--dy,0))) }
+  .poster[data-slot="0"]:hover { transform: translateZ(60px) }
+}
+@media (prefers-reduced-motion: reduce) {
+  .stage *, .stage::before { transition: none }
+}

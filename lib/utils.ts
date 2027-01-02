@@ -2,7 +2,7 @@ export function cn(...classes: (string | undefined | null | false)[]): string {
   return classes.filter(Boolean).join(' ')
 }
 
-export function tmdbImageUrl(path: string | null, size: 'w185' | 'w342' | 'w500' | 'w780' | 'original' = 'w342'): string {
+export function tmdbImageUrl(path: string | null, size: 'w185' | 'w342' | 'w500' | 'w780' | 'w1280' | 'original' = 'w342'): string {
   if (!path) return '/placeholder-poster.svg'
   return `https://image.tmdb.org/t/p/${size}${path}`
 }

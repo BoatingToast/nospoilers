@@ -23,11 +23,12 @@ function moodLabel(value: number, left: string, right: string): string {
   return value <= 6 ? 'Balanced' : `More ${right.toLowerCase()}`
 }
 
-export default function MoodControls({ onApply, loading }: {
+export default function MoodControls({ onApply, loading, initialMood = DEFAULT_MOOD }: {
+  initialMood?: RecommendationMood
   onApply: (mood: RecommendationMood) => void
   loading: boolean
 }) {
-  const [mood, setMood] = useState<RecommendationMood>(DEFAULT_MOOD)
+  const [mood, setMood] = useState<RecommendationMood>(initialMood)
 
   function reset() {
     setMood(DEFAULT_MOOD)

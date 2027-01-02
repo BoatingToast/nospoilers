@@ -4,7 +4,6 @@
  * that ranking, never a different idea of what the member likes.
  */
 
-import { prisma } from '@/lib/db'
 import { diversify } from '@/lib/recommender/engine'
 import {
   explainScore,
@@ -113,13 +112,13 @@ export async function getCuratedRecs(
   mood?: RecommendationMood,
   options: { record?: boolean } = {},
 ): Promise<CuratedRecGroups> {
-  const [context, profile, acclaimed] = await Promise.all([
+  const [context, acclaimed] = await Promise.all([
     loadTasteContext(userId),
-    prisma.tasteProfile.findUnique({ where: { userId } }),
     Promise.allSettled([1, 2, 3].map(page => getTopRatedMovies(page))),
   ])
   if (!context) return empty()
 
+  const profile = context.dna
   const userDNA: DNAScores = profile ?? NEUTRAL
   const { ranked, model } = await rankForContext(context, { mood })
   const used = new Set<number>()

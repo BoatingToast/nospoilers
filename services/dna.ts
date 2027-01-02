@@ -1,3 +1,4 @@
+import { ratingWeights } from '@/lib/recommender/engine'
 import { prisma } from '@/lib/db'
 import { getUserPersonality } from './personality'
 import type { DNAScores, OnboardingMovieInput, PreferencesInput, MovieDnaProfile } from '@/types'
@@ -308,17 +309,21 @@ function decadeOf(releaseDate: string | null): string | null {
 }
 
 export async function getMovieDnaProfile(userId: string): Promise<MovieDnaProfile | null> {
-  const [profile, watchlistItems, top5Movies, personality] = await Promise.all([
+  const [profile, watchlistItems, top5Movies, personality, ratings] = await Promise.all([
     prisma.tasteProfile.findUnique({ where: { userId } }),
     prisma.watchlistItem.findMany({
       where:  { userId },
-      select: { genreIds: true, releaseDate: true, status: true, rewatchCount: true },
+      select: { tmdbId: true, genreIds: true, releaseDate: true, status: true, rating: true, rewatchCount: true },
     }),
     prisma.topFiveMovie.findMany({
       where:  { userId },
-      select: { genreIds: true, releaseDate: true },
+      select: { tmdbId: true, genreIds: true, releaseDate: true },
     }),
     getUserPersonality(userId),
+    prisma.movieRating.findMany({
+      where: { userId },
+      select: { tmdbId: true, genreIds: true, releaseDate: true, score: true },
+    }),
   ])
 
   if (!profile) return null
@@ -333,30 +338,46 @@ export async function getMovieDnaProfile(userId: string): Promise<MovieDnaProfil
     darknessScore:        profile.darknessScore,
   }
 
-  // ── Top genres — frequency across watchlist + Top 5 ─────────────────────
-  const genreFreq: Record<number, number> = {}
+  // Count each film once. Explicit ratings supersede watchlist activity.
+  const films = new Map<number, { genreIds: number[]; releaseDate: string | null; weight: number }>()
   for (const item of watchlistItems) {
-    for (const g of (item.genreIds ?? [])) genreFreq[g] = (genreFreq[g] ?? 0) + 1
+    const weight = item.rating === null ? (item.status === 'watched' ? 0.5 : 0.25) : (item.rating - 6) / 2
+    films.set(item.tmdbId, { ...item, weight })
   }
-  for (const m of top5Movies) {
-    for (const g of (m.genreIds ?? [])) genreFreq[g] = (genreFreq[g] ?? 0) + 2 // curated picks count more
+  const weights = ratingWeights(ratings.map(item => item.score))
+  ratings.forEach((item, index) => {
+    const prior = films.get(item.tmdbId)
+    films.set(item.tmdbId, {
+      genreIds: item.genreIds.length ? item.genreIds : prior?.genreIds ?? [],
+      releaseDate: item.releaseDate ?? prior?.releaseDate ?? null,
+      weight: 2 * weights[index],
+    })
+  })
+  for (const item of top5Movies) {
+    const prior = films.get(item.tmdbId)
+    films.set(item.tmdbId, {
+      genreIds: item.genreIds.length ? item.genreIds : prior?.genreIds ?? [],
+      releaseDate: item.releaseDate ?? prior?.releaseDate ?? null,
+      weight: 3,
+    })
+  }
+
+  const genreFreq: Record<number, number> = {}
+  const decadeFreq: Record<string, number> = {}
+  for (const film of films.values()) {
+    for (const genre of new Set(film.genreIds)) genreFreq[genre] = (genreFreq[genre] ?? 0) + film.weight
+    const decade = decadeOf(film.releaseDate)
+    if (decade) decadeFreq[decade] = (decadeFreq[decade] ?? 0) + film.weight
   }
   const topGenres = Object.entries(genreFreq)
+    .filter(([, weight]) => weight > 0)
     .sort(([, a], [, b]) => b - a)
     .slice(0, 3)
     .map(([id]) => GENRE_NAMES[parseInt(id, 10)] ?? 'Other')
 
   // ── Favorite decades ──────────────────────────────────────────────────────
-  const decadeFreq: Record<string, number> = {}
-  for (const item of watchlistItems) {
-    const d = decadeOf(item.releaseDate)
-    if (d) decadeFreq[d] = (decadeFreq[d] ?? 0) + 1
-  }
-  for (const m of top5Movies) {
-    const d = decadeOf(m.releaseDate)
-    if (d) decadeFreq[d] = (decadeFreq[d] ?? 0) + 2
-  }
   const favoriteDecades = Object.entries(decadeFreq)
+    .filter(([, weight]) => weight > 0)
     .sort(([, a], [, b]) => b - a)
     .slice(0, 2)
     .map(([decade]) => decade)
