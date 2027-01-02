@@ -1,6 +1,6 @@
 import type { RecommendationItem, TMDbMovie } from '@/types'
 
-type Film = { id: number; title: string; year: number; detail?: string }
+type Film = { id: number; title: string; year: number; posterPath?: string | null; detail?: string }
 export type Reply = { content: string; films?: Film[] }
 
 const shelf = [

@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
+import { prisma } from '@/lib/db'
+import { label } from '@/lib/lumi'
 import { hasProAccess } from '@/lib/pro-access'
 import { aiConfigured, DEFAULT_AI_MODEL, requestOpenAI } from '@/lib/openai-responses'
 import { enforceRateLimit } from '@/lib/rate-limit'
@@ -28,6 +30,8 @@ const SYSTEM_INSTRUCTIONS = `You are Lumi, the NoSpoilers Pro cinema companion.
 
 Your job is to reduce decision fatigue and make one confident, personalized movie-night recommendation. You can reason from mood, runtime, company, genre, craft preferences, the user's ratings, and explicitly supplied context.
 
+Account operations run in the NoSpoilers tools. Never claim a change occurred from a text reply. Only the on-screen confirmation receipt establishes success.
+Preferences are saved only with the Remember button. Never claim you saved or deleted anything in chat.
 Spoiler safety is absolute:
 - Never reveal plot events, twists, endings, surprise appearances, character fates, scene descriptions, or trailer-derived story details.
 - Describe movies only through spoiler-free qualities such as pace, tone, intensity, visual style, sound, performance style, genre, runtime, and broad craft.
@@ -115,7 +119,9 @@ export async function POST(request: Request) {
   const safeProgress = Number.isFinite(context.watchProgress)
     ? Math.max(0, Math.min(100, Number(context.watchProgress)))
     : undefined
+  const memory = await prisma.lumiMemory.findUnique({ where: { userId: session.user.id } }).catch(() => null)
   const contextLine = [
+    memory?.preferences.length ? 'Saved movie preferences (current request takes priority): ' + memory.preferences.map(label).join(', ') : null,
     context.avatarName ? `Taste-twin name: ${String(context.avatarName).slice(0, 24)}` : null,
     context.silhouette ? `Identity style: ${String(context.silhouette).slice(0, 24)}` : null,
     context.energy ? `Current energy: ${String(context.energy).slice(0, 24)}` : null,

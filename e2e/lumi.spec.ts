@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { gotoHydrated, mockSignedOutSession } from './support/session'
+import { gotoHydrated, mockMemberSession, mockSignedOutSession } from './support/session'
 
 test('Lumi keeps picks across pages and can clear the chat', async ({ page }) => {
   await mockSignedOutSession(page)
@@ -40,4 +40,82 @@ test('Lumi keeps context for a follow-up in live chat', async ({ page }) => {
   await field.fill('Make it short')
   await field.press('Enter')
   await expect(page.getByText('Try a short comedy.', { exact: true })).toBeVisible()
+})
+
+test('Lumi separates the current watchlist search from saved preferences', async ({ page }) => {
+  await mockMemberSession(page)
+  let saved: string[] = []
+  await page.route('**/api/lumi/memory', route => {
+    if (route.request().method() === 'POST') {
+      const { key, action } = route.request().postDataJSON()
+      saved = action === 'save' ? [key] : []
+    }
+    return route.fulfill({ json: saved })
+  })
+  const brief = { watchlist: true, limit: 120, tastes: ['comedy'] }
+  await page.route('**/api/lumi', route => {
+    const { text, brief: prior } = route.request().postDataJSON()
+    const followUp = text === 'Something lighter'
+    if (followUp) expect(prior).toEqual(brief)
+    return route.fulfill({ json: {
+      content: followUp ? 'Lighter options' : 'From your watchlist',
+      changes: followUp ? ['-intensity'] : ['comedy'], brief,
+      films: [{ id: followUp ? 105 : 603, title: followUp ? 'Back to the Future' : 'The Matrix', year: 1999 }],
+    } })
+  })
+  await gotoHydrated(page, '/pro')
+  const launch = page.getByRole('button', { name: /Ask Lumi/ })
+  await launch.click()
+  const field = page.getByRole('textbox', { name: 'Message Lumi' })
+  await field.fill('Comedy from my watchlist under two hours')
+  await field.press('Enter')
+  await expect(page.getByText('From your watchlist', { exact: true })).toBeVisible()
+  expect(saved).toEqual([])
+  await field.fill('Something lighter')
+  await field.press('Enter')
+  await page.getByRole('button', { name: /Remember.*Less intensity/ }).click()
+  await expect(page.getByRole('button', { name: /Taste memory 1/ })).toBeVisible()
+  expect(saved).toEqual(['-intensity'])
+  await page.getByRole('button', { name: 'Clear conversation' }).click()
+  await page.reload()
+  await launch.click()
+  await page.getByRole('button', { name: /Taste memory 1/ }).click()
+  await page.getByRole('button', { name: 'Reverse Less intensity' }).click()
+  await page.getByRole('button', { name: 'Forget More intensity' }).click()
+  await expect(page.getByRole('button', { name: 'Forget More intensity' })).toHaveCount(0)
+  expect(saved).toEqual([])
+})
+
+test('Lumi previews an account write and sends only the confirmed proposal ID', async ({ page }) => {
+  await mockMemberSession(page)
+  await page.route('**/api/lumi/memory', route => route.fulfill({ json: [] }))
+  const films = [{ id: 603, title: 'The Matrix', year: 1999 }]
+  const actions: unknown[] = []
+  await page.route('**/api/lumi', route => {
+    const { text, previous } = route.request().postDataJSON()
+    if (text === 'My watchlist') return route.fulfill({ json: { content: 'My queue', films } })
+    expect(previous).toEqual([603])
+    return route.fulfill({ json: { content: 'Review this change', films, proposal: {
+      id: 'private-preview', summary: 'Mark as watched', destination: '/watchlist',
+    } } })
+  })
+  await page.route('**/api/lumi/confirm', route => {
+    actions.push(route.request().postDataJSON())
+    return route.fulfill({ json: { content: 'Updated The Matrix', href: '/watchlist' } })
+  })
+  await gotoHydrated(page, '/pro')
+  await page.getByRole('button', { name: /Ask Lumi/ }).click()
+  await page.getByRole('button', { name: 'My watchlist', exact: true }).click()
+  await expect(page.getByText('My queue', { exact: true })).toBeVisible()
+  const field = page.getByRole('textbox', { name: 'Message Lumi' })
+  await field.fill('Mark #1 watched')
+  await field.press('Enter')
+  const confirm = page.getByRole('button', { name: 'Confirm change' })
+  await expect(confirm).toBeVisible()
+  expect(actions).toEqual([])
+  await confirm.click()
+  await expect(page.getByText('Updated The Matrix', { exact: true })).toBeVisible()
+  expect(actions).toEqual([{ id: 'private-preview', action: 'confirm' }])
+  await expect(confirm).toHaveCount(0)
+  await expect(page.getByRole('link', { name: /View changes/ })).toHaveAttribute('href', '/watchlist')
 })

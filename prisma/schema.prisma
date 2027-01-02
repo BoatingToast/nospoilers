@@ -111,6 +111,8 @@ model User {
 
   // Taste Lab: saved reasons behind the member's ratings
   tasteReasonProfile TasteReasonProfile?
+  lumiMemory LumiMemory?
+  lumiProposal LumiProposal?
   // Progress-scoped Where Was I? answers. Story progress remains owned by
   // WatchlistItem / Plot Passport; only derived answers are cached here.
   resumeAnswerCaches ResumeAnswerCache[]
@@ -292,6 +294,23 @@ model ProWaitlistEntry {
   createdAt DateTime @default(now())
 
   @@index([createdAt(sort: Desc)])
+}
+
+// Single-use preview. A new plan replaces the previous unconfirmed one.
+model LumiProposal {
+  id        String   @id @default(cuid())
+  userId    String   @unique
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  plan      Json
+  expiresAt DateTime
+
+  @@index([expiresAt])
+}
+
+model LumiMemory {
+  userId String @id
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  preferences String[] @default([])
 }
 
 // "Why Did I Love That?" in Taste Lab. `evidence` holds only what the member
