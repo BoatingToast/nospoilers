@@ -3,9 +3,10 @@ import type { Metadata } from 'next'
 import { notFound } from 'next/navigation'
 import { publishedPost } from '@/services/blog'
 import { editions } from '@/lib/blog-editions'
-import { absoluteUrl, publicPageMetadata } from '@/lib/seo'
+import { absoluteUrl, publicPageMetadata, SITE_NAME } from '@/lib/seo'
 import { ArticlePage, byline } from '@/components/blog/Reading'
-import { covers } from '@/lib/blog'
+import { covers, formats } from '@/lib/blog'
+import JsonLd from '@/components/seo/JsonLd'
 
 export const dynamic = 'force-dynamic'
 type Props = { params: Promise<{ slug: string }> }
@@ -25,5 +26,32 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 export default async function Article({ params }: Props) {
   const post = await getPost((await params).slug)
   if (!post) notFound()
-  return <ArticlePage post={post} />
+  const url = absoluteUrl('/blog/' + post.id)
+  const films = post.sections.flatMap(section => section.film && !section.spoiler ? [{
+    '@type': 'Movie',
+    name: section.film.title,
+    url: absoluteUrl(`/movie/${section.film.id}`),
+  }] : [])
+  return (
+    <div data-public-page="">
+      <JsonLd data={{
+        '@context': 'https://schema.org',
+        '@type': 'BlogPosting',
+        mainEntityOfPage: url,
+        url,
+        headline: post.title,
+        description: post.intro,
+        datePublished: post.published,
+        articleSection: formats[post.format].name,
+        image: absoluteUrl(`/journal/${post.cover}.webp`),
+        author: {
+          '@type': post.username ? 'Person' : 'Organization',
+          name: post.username ? byline(post.username) : SITE_NAME,
+        },
+        publisher: { '@id': absoluteUrl('/#organization') },
+        mentions: films.length ? films : undefined,
+      }} />
+      <ArticlePage post={post} />
+    </div>
+  )
 }

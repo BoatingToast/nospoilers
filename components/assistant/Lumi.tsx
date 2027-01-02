@@ -5,15 +5,18 @@ import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { useSession } from 'next-auth/react'
 import { ArrowRightIcon, CloseIcon, TrashIcon } from '@/components/icons'
-import { pick, similarMovies, type Reply } from './picks'
-import { PickFeedback, TrackPicks } from './LumiTools'
-import { TasteMemory } from './TasteMemory'
+import dynamic from 'next/dynamic'
+import type { Reply } from './picks'
 import { isAccountRequest, type Proposal } from '@/lib/lumi-agent'
 import { extractTastes, refine, type Brief } from '@/lib/lumi'
 
 type PersonalReply = Reply & { brief?: Brief; changes?: string[]; anchorId?: number; proposal?: Proposal; links?: { title: string; href: string }[] }
 type Message = PersonalReply & { role: 'user' | 'assistant' }
 type ProContext = { avatarName: string; silhouette: string; energy: string; watchProgress: number }
+const PickFeedback = dynamic(() => import('./LumiTools').then(module => module.PickFeedback))
+const TrackPicks = dynamic(() => import('./LumiTools').then(module => module.TrackPicks))
+const TasteMemory = dynamic(() => import('./TasteMemory').then(module => module.TasteMemory))
+
 const Conversation = createContext<((context?: ProContext) => ReactNode) | null>(null)
 
 export function LumiConversation(context: ProContext) {
@@ -175,12 +178,16 @@ export default function Lumi({ children }: { children: ReactNode }) {
         else if (response.status === 429) reply = { content: 'Please wait a minute before asking for more picks.' }
         else reply = { content: 'I couldn’t load your personal picks. Please try again.' }
       } else if (currentMovie && content === 'More like this') {
+        const { similarMovies } = await import('./picks')
+        if (signal.aborted) return
         reply = await similarMovies(Number(currentMovie), 'this movie', seen, signal)
       } else if (!live || tool) {
         const brief = refine(prior ?? { tastes: [] }, content)
         const requestText = tool ? content : [
           content, ...brief.tastes.filter(key => !key.startsWith('-')), brief.limit && 'under ' + brief.limit + ' min',
         ].filter(Boolean).join(' ')
+        const { pick } = await import('./picks')
+        if (signal.aborted) return
         reply = { ...await pick(requestText, seen, signal), brief: tool ? undefined : brief }
       } else {
         const response = await fetch('/api/pro/concierge', {
@@ -190,6 +197,8 @@ export default function Lumi({ children }: { children: ReactNode }) {
         const payload = await response.json()
         if (response.ok && payload.message) reply = { content: payload.message }
         else if (response.status === 503 || response.status === 403) {
+          const { pick } = await import('./picks')
+          if (signal.aborted) return
           const fallback = await pick(content, seen, signal)
           reply = { ...fallback, content: 'Live AI is offline. ' + fallback.content }
         }

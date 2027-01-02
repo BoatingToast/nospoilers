@@ -1,3 +1,4 @@
+import type { Metadata } from 'next'
 import Link from 'next/link'
 import { publicPageMetadata } from '@/lib/seo'
 import { editions } from '@/lib/blog-editions'
@@ -6,23 +7,45 @@ import { publishedPosts } from '@/services/blog'
 import { StoryCard } from '@/components/blog/Reading'
 import Button from '@/components/ui/Button'
 
-export const metadata = publicPageMetadata({
-  title: 'Film blog', path: '/blog',
-  description: 'Read movie reviews, watchlists and production diaries. Share your own story and hide the spoilers.',
-})
-
 type Params = { format?: string; q?: string; page?: string }
-export default async function Blog({ searchParams }: { searchParams: Promise<Params> }) {
-  const params = await searchParams
+type Props = { searchParams: Promise<Params> }
+
+function blogPath(category = '', page = 1, search = '') {
+  const params = new URLSearchParams()
+  if (category) params.set('format', category)
+  if (search) params.set('q', search)
+  if (page > 1) params.set('page', String(page))
+  return params.size ? '/blog?' + params : '/blog'
+}
+
+function filters(params: Params) {
   const format = formatKeys.find(k => k === params.format)
   const query = typeof params.q === 'string' ? params.q.trim().slice(0, 60).replaceAll('\0', '') : ''
   const page = Math.max(1, Math.min(10000, Number.parseInt(params.page ?? '', 10) || 1))
-  function href(category = '', offset = 1, search = query) {
-    const p = new URLSearchParams()
-    if (category) p.set('format', category)
-    if (search) p.set('q', search)
-    if (offset > 1) p.set('page', String(offset))
-    return p.size ? '/blog?' + p : '/blog'
+  return { format, query, page }
+}
+
+export async function generateMetadata({ searchParams }: Props): Promise<Metadata> {
+  const { format, query, page } = filters(await searchParams)
+  const title = format ? formats[format].name + ' | Film blog' : 'Film blog'
+  const metadata = publicPageMetadata({
+    title: page > 1 ? `${title} — Page ${page}` : title,
+    path: blogPath(format, page),
+    description: format ? {
+      review: 'Read movie reviews and see who might enjoy each film. Open spoiler sections only when you’re ready.',
+      list: 'Browse movie watchlists grouped by mood and theme, with a short reason to try each film.',
+      diary: 'Read production diaries about filmmaking decisions, from camera placement to editing.',
+      essay: 'Explore personal essays on film, the craft of storytelling and how we choose what to watch.',
+    }[format] : 'Read movie reviews, watchlists and production diaries. Share your own story and hide the spoilers.',
+  })
+  if (query) metadata.robots = { index: false, follow: true }
+  return metadata
+}
+
+export default async function Blog({ searchParams }: Props) {
+  const { format, query, page } = filters(await searchParams)
+  function href(category = '', pageNumber = 1, search = query) {
+    return blogPath(category, pageNumber, search)
   }
 
   let members: BlogCard[] = []
@@ -40,7 +63,7 @@ export default async function Blog({ searchParams }: { searchParams: Promise<Par
     (p.title + ' ' + p.intro + ' NoSpoilers editors').toLowerCase().includes(query.toLowerCase())) : []
   const [lead, ...posts] = [...members, ...staff]
   return (
-    <div className="mx-auto max-w-7xl px-5 pb-20 pt-10 sm:px-8 md:pt-14">
+    <div data-public-page="" className="mx-auto max-w-7xl px-5 pb-20 pt-10 sm:px-8 md:pt-14">
       <header className="flex flex-wrap items-center justify-between gap-5">
         <h1 className="font-display text-5xl text-ns-text sm:text-6xl">Film blog</h1>
         <div className="flex items-center gap-4">

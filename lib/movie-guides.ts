@@ -61,6 +61,13 @@ function daysBefore(today: string, days: number): string {
   return date.toISOString().slice(0, 10)
 }
 
+// A short answer for tonight, even when the weekly catalog is offline.
+export const TONIGHT_PICKS = [
+  { id: 8392, title: 'My Neighbor Totoro', reason: 'a gentle 86-minute escape' },
+  { id: 76, title: 'Before Sunrise', reason: 'a date night full of conversation' },
+  { id: 329865, title: 'Arrival', reason: 'thoughtful science fiction' },
+]
+
 export const MOVIE_GUIDES: MovieGuide[] = [
   {
     slug: 'best-movies-of-all-time',
@@ -246,7 +253,7 @@ export const MOVIE_GUIDES: MovieGuide[] = [
         answer: 'Less than in most genres, because the ending is part of the promise. The surprises are in the jokes and in how the story gets there, and those are what trailers tend to give away.',
       },
     ],
-    related: ['best-comedy-movies', 'best-drama-movies', 'short-movies-under-90-minutes'],
+    related: ['best-comedy-movies', 'best-drama-movies', 'date-night-movies'],
     query: highestRated(1_000, { with_genres: '10749,35', without_genres: '16' }),
   },
   {
@@ -467,6 +474,32 @@ export const MOVIE_GUIDES: MovieGuide[] = [
       'popularity.gte': '2',
       'popularity.lte': '35',
     }),
+  },
+  {
+    slug: 'date-night-movies',
+    group: 'occasion',
+    label: 'Date night movies',
+    heading: 'Date night movies under two hours',
+    title: 'Best Date Night Movies Under Two Hours',
+    description: 'Looking for a movie to watch as a couple? Compare highly rated romances under two hours by genre and score, with no plot summaries or trailers.',
+    intro: [
+      'For a first date, look for Romance paired with Comedy if you want to laugh together. For a quieter night in, try Romance paired with Drama and leave a little time to talk afterward.',
+      'Every pick runs between 60 and 119 minutes. If you have dinner plans, work backward from the time you want to finish and check the exact runtime on the movie page.',
+    ],
+    method: 'Ranked by TMDb audience score among romance films with at least 1,000 votes and a runtime of 60 to 119 minutes. Updated daily.',
+    spoilerTip: 'Take turns naming one thing you want from the evening, like a quick pace or a beautiful setting. Compare those details before either of you opens a trailer.',
+    questions: [
+      {
+        question: 'How can we pick a movie if we like different genres?',
+        answer: 'Try Film Blend. Each person picks one favorite movie. Start with equal weight, set the runtime to 120 minutes and compare the suggestions. You can use two entirely different genres.',
+      },
+      {
+        question: 'Do all of these romances have happy endings?',
+        answer: 'The romance tag tells you that a relationship matters to the film. It leaves the ending open. For a lighter mood, look for a Comedy tag or browse the romantic comedy guide.',
+      },
+    ],
+    related: ['best-romantic-comedies', 'best-comedy-movies', 'short-movies-under-90-minutes'],
+    query: highestRated(1_000, { with_genres: '10749', 'with_runtime.gte': '60', 'with_runtime.lte': '119' }),
   },
   {
     slug: 'new-movies',

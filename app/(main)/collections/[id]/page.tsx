@@ -1,9 +1,11 @@
+import { cache } from 'react'
+import JsonLd from '@/components/seo/JsonLd'
+import { absoluteUrl, publicPageMetadata } from '@/lib/seo'
 import { notFound }      from 'next/navigation'
 import { getServerSession } from 'next-auth'
 import { authOptions }   from '@/lib/auth'
 import { getCollection } from '@/services/collections'
 import { getUserVote, trackView } from '@/services/collection-votes'
-import { getRelatedCollections } from '@/services/collection-community'
 import { prisma }        from '@/lib/db'
 import Link              from 'next/link'
 import PosterFill from '@/components/watchlist/PosterFill'
@@ -21,20 +23,33 @@ import type { Metadata }  from 'next'
 
 interface Props { params: Promise<{ id: string }> }
 
-export async function generateMetadata({ params }: Props): Promise<Metadata> {
-  const { id } = await params
+// Request-scoped only. Access depends on the viewer and can change between visits.
+const loadCollection = cache(async (id: string) => {
   const session = await getServerSession(authOptions)
-  const col    = await getCollection(id, session?.user?.id ?? null)
-  return { title: col ? `${col.title}` : 'Collection' }
+  const myId = session?.user?.id ?? null
+  const col = await getCollection(id, myId)
+  if (!col) notFound()
+  return { col, myId }
+})
+
+export async function generateMetadata({ params }: Props): Promise<Metadata> {
+  const { col } = await loadCollection((await params).id)
+  if (!col.isPublic || !col.movieCount) {
+    return { title: col.title, robots: { index: false, follow: col.isPublic } }
+  }
+  const examples = col.movies.slice(0, 3).map(movie => movie.title).join(', ')
+  const count = col.movieCount === 1 ? '1 movie' : `${col.movieCount} movies`
+  const description = col.description?.trim() || `Browse ${count} picked by @${col.username}. Explore ${examples} with spoiler controls.`
+  return publicPageMetadata({
+    title: col.title,
+    description: description.slice(0, 160),
+    path: `/collections/${col.id}`,
+  })
 }
 
 export default async function CollectionPage({ params }: Props) {
-  const { id }  = await params
-  const session = await getServerSession(authOptions)
-  const col     = await getCollection(id, session?.user?.id ?? null)
-  if (!col) notFound()
-
-  const myId   = session?.user?.id ?? null
+  const { id } = await params
+  const { col, myId } = await loadCollection(id)
   const isOwner = myId === col.userId
 
   // Fetch analytics, user's vote, and (for visitors) follow status — in parallel
@@ -71,7 +86,22 @@ export default async function CollectionPage({ params }: Props) {
   const popScore  = analytics?.popularityScore  ?? 0
 
   return (
-    <div className="mx-auto min-h-dvh max-w-7xl px-4 pb-20 pt-6 sm:px-6 lg:pt-10">
+    <div data-public-page="" className="mx-auto min-h-dvh max-w-7xl px-4 pb-20 pt-6 sm:px-6 lg:pt-10">
+      {col.isPublic && col.movieCount > 0 && (
+        <JsonLd data={{
+          '@context': 'https://schema.org',
+          '@type': 'ItemList',
+          name: col.title,
+          url: absoluteUrl(`/collections/${col.id}`),
+          numberOfItems: col.movieCount,
+          itemListElement: col.movies.map((movie, index) => ({
+            '@type': 'ListItem',
+            position: index + 1,
+            name: movie.title,
+            url: absoluteUrl(`/movie/${movie.tmdbId}`),
+          })),
+        }} />
+      )}
       <BackLink href="/collections">Collections</BackLink>
 
       <header className="mb-12 mt-4 flex flex-col gap-6 sm:flex-row sm:items-end sm:gap-8 lg:gap-10">
@@ -187,7 +217,7 @@ export default async function CollectionPage({ params }: Props) {
               className={i > 5 ? 'ns-reveal' : undefined}
               style={i > 5 ? ({ '--i': Math.min(i % 6, 7) } as CSSProperties) : undefined}
             >
-              <Link href={`/movie/${movie.tmdbId}`} className="group block min-w-0">
+              <Link prefetch={false} href={`/movie/${movie.tmdbId}`} className="group block min-w-0">
                 <div className="relative aspect-[2/3] overflow-hidden rounded-xl bg-ns-surface ring-1 ring-inset ring-white/5">
                   <PosterFill
                     path={movie.posterPath}

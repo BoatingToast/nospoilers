@@ -130,7 +130,7 @@ export default async function MoviePage({ params }: Props) {
   }
 
   return (
-    <div className="relative isolate">
+    <div data-public-page="" className="relative isolate">
       {/* Color wash from the poster only. Film stills could show cast or story. */}
       <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 -z-10 h-[38rem] overflow-hidden">
         {movie.poster_path && (

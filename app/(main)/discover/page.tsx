@@ -124,7 +124,7 @@ export default async function DiscoverPage() {
   ))
 
   return (
-    <div className="mx-auto max-w-7xl px-4 pb-16 pt-8 sm:px-6 sm:pt-12 lg:pb-24">
+    <div data-public-page="" className="mx-auto max-w-7xl px-4 pb-16 pt-8 sm:px-6 sm:pt-12 lg:pb-24">
       <PageHeader
         title="Discover movies"
         description="Find movies to watch: trending films, acclaimed classics, and hidden gems. You control when synopsis, cast, and trailer details are revealed."

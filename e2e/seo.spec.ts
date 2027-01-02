@@ -38,6 +38,11 @@ test('robots and sitemap expose canonical public URLs and deduplicate movie feed
   expect(sitemap.status()).toBe(200)
   const xml = await sitemap.text()
   const urls = [...xml.matchAll(/<loc>(.*?)<\/loc>/g)].map(match => match[1])
+  expect(urls).toEqual(expect.arrayContaining([
+    `${origin}/collections`, `${origin}/collections/trending`,
+    `${origin}/movie/8392`, `${origin}/movie/76`, `${origin}/movie/329865`,
+    `${origin}/blend`, `${origin}/find`, `${origin}/movie-recommendations/date-night-movies`,
+  ]))
   expect(urls.length).toBeGreaterThan(6)
   expect(new Set(urls).size).toBe(urls.length)
   expect(urls).toContain(`${origin}/movie/603`)
@@ -112,6 +117,48 @@ test('unknown guide slugs are not-found pages, not empty lists', async ({ reques
   expect(html).not.toContain('"@type":"ItemList"')
 })
 
+test('movie tools and recommendation guides are discoverable in server HTML', async ({ request }) => {
+  const response = await request.get('/movie-recommendations', { headers: crawler })
+  const html = await response.text()
+  const markup = html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)
+  const graph = JSON.parse(markup![1])['@graph']
+  const collection = graph.find((node: Record<string, unknown>) => node['@type'] === 'CollectionPage')
+  const tonight = graph.find((node: Record<string, unknown>) => node.name === 'What should I watch tonight?')
+  expect(tonight.itemListElement).toHaveLength(3)
+  const links = collection.mainEntity.itemListElement
+  expect(links.length).toBeGreaterThan(0)
+  expect(links).toContainEqual(expect.objectContaining({ url: `${origin}/movie-recommendations/date-night-movies` }))
+  for (const { url } of [...links, ...tonight.itemListElement]) expect(html).toContain(`href="${new URL(url).pathname}"`)
+
+  for (const path of ['/blend', '/find']) {
+    expect(html).toContain(`href="${path}"`)
+    const page = await request.get(path, { headers: crawler })
+    expect(page.status()).toBe(200)
+    expect(page.headers()['x-robots-tag']).toBeUndefined()
+    const body = await page.text()
+    expect(body).toContain(`rel="canonical" href="${origin}${path}"`)
+    expect(body).toContain('name="robots" content="index, follow')
+    expect(body).not.toContain('name="robots" content="noindex')
+  }
+  const shared = await request.get('/blend?a=603&b=27205', { headers: crawler })
+  expect(await shared.text()).toContain(`rel="canonical" href="${origin}/blend"`)
+})
+
+test('visitors can reach the date night guide without JavaScript', async ({ browser, baseURL }) => {
+  const page = await browser.newPage({ baseURL, javaScriptEnabled: false, viewport: { width: 390, height: 844 } })
+  try {
+    await page.goto('/movie-recommendations')
+    await page.getByRole('link', { name: 'Date night movies', exact: true }).click()
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Date night movies under two hours')
+    await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', `${origin}/movie-recommendations/date-night-movies`)
+    await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content', /^index, follow/)
+    await expect(page.getByRole('link', { name: 'Find movies like two favorites' })).toHaveAttribute('href', '/blend')
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  } finally {
+    await page.close()
+  }
+})
+
 test('invalid movie IDs render a noindex not-found page instead of a duplicate movie', async ({ request }) => {
   for (const path of ['/movie/603junk', '/movie/0', '/movie/999999999']) {
     const response = await request.get(path, { headers: crawler })
@@ -136,6 +183,25 @@ test('public pages have their own canonicals while account and search pages are 
     const response = await request.get(path, { headers: crawler, maxRedirects: 0 })
     expect(response.headers()['x-robots-tag'], path).toContain('noindex')
   }
+})
+
+test('published film writing has category canonicals and search results stay out of the index', async ({ request }) => {
+  const category = await request.get('/blog?format=review', { headers: crawler })
+  expect(await category.text()).toContain(`rel="canonical" href="${origin}/blog?format=review"`)
+  const page = await request.get('/blog?format=list&page=2', { headers: crawler })
+  expect(await page.text()).toContain(`rel="canonical" href="${origin}/blog?format=list&amp;page=2"`)
+  const results = await request.get('/blog?q=watch', { headers: crawler })
+  expect(await results.text()).toContain('name="robots" content="noindex')
+
+  const article = await request.get('/blog/before-sunrise-at-walking-speed', { headers: crawler })
+  const html = await article.text()
+  const markup = html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)
+  expect(JSON.parse(markup![1])).toMatchObject({
+    '@type': 'BlogPosting',
+    url: `${origin}/blog/before-sunrise-at-walking-speed`,
+    mentions: [expect.objectContaining({ '@type': 'Movie', url: `${origin}/movie/76` })],
+  })
+  expect(html).toContain('href="/movie/76"')
 })
 
 test('the shared social preview is a cacheable PNG', async ({ request }) => {

@@ -2,15 +2,15 @@ import Link from 'next/link'
 import Button from '@/components/ui/Button'
 import DiscoverSection from '@/components/discover/DiscoverSection'
 import JsonLd from '@/components/seo/JsonLd'
-import { guidePath, MOVIE_GUIDES } from '@/lib/movie-guides'
+import { guidePath, MOVIE_GUIDES, TONIGHT_PICKS } from '@/lib/movie-guides'
 import { curateDistinctMovieShelf } from '@/lib/movie-quality'
 import { absoluteUrl, publicPageMetadata } from '@/lib/seo'
 import { getTrendingMovies } from '@/services/tmdb'
 import type { TMDbMovie } from '@/types'
 
 export const metadata = publicPageMetadata({
-  title: 'Movie Recommendations — Find Your Next Watch',
-  description: 'What movie should you watch? Find spoiler-free movie recommendations by taste, genre, and mood. Explore Movie DNA, similar films, and watchlists on NoSpoilers.',
+  title: 'Movie Recommendations by Genre, Mood and Runtime',
+  description: 'What should I watch tonight? Browse spoiler-free movie recommendations by genre, mood and runtime, or use Film Blend to find movies like two favorites.',
   path: '/movie-recommendations',
 })
 
@@ -41,16 +41,34 @@ const steps = [
     link: 'Search movies and people',
   },
   {
-    title: 'Choose the kind of evening you want',
-    text: 'Use Discover to browse drama, thriller, science fiction, and comedy alongside trending titles, new releases, and highly rated films. Check runtime before committing, and use the vibe profile to compare the mood and energy of a movie.',
-    href: '/discover',
-    link: 'Browse movies to watch',
+    title: 'Find a movie you both want to watch',
+    text: 'Pick a favorite film each. Film Blend suggests movies similar to both picks. Set a runtime limit and give one film more weight if you want the results to lean toward it.',
+    href: '/blend',
+    link: 'Get recommendations based on two movies',
+  },
+  {
+    title: 'Find a movie from a scene you remember',
+    text: 'Describe a scene or a character and add the approximate release year. Once you recognize the title, use the similar movies on its page to choose what to watch next.',
+    href: '/find',
+    link: 'Find a movie by description',
+  },
+  {
+    title: 'Pick a family movie with fewer surprises',
+    text: 'Use the Family Movie Night filters to skip scary imagery, fighting or family distress. If bedtime is close, filter out movies longer than 90 minutes too.',
+    href: '/discover#family-night',
+    link: 'Choose a family movie',
   },
   {
     title: 'Build recommendations from your ratings',
     text: 'Create an account and rate movies you have seen. Your Movie DNA reflects patterns in your taste, and your ratings help shape personalized recommendations. Rate both favorites and films that did not work for you so your profile has a broader picture.',
     href: '/register',
     link: 'Build your Movie DNA',
+  },
+  {
+    title: 'Browse movie lists made by other viewers',
+    text: 'Open a public collection and look for a film you already know. If the other picks suit the same kind of evening, try one you haven’t seen. Each list links to the individual movie pages.',
+    href: '/collections',
+    link: 'Explore community movie lists',
   },
   {
     title: 'Keep a shortlist for movie night',
@@ -61,6 +79,10 @@ const steps = [
 ]
 
 const questions = [
+  {
+    question: 'How can I get movie recommendations by mood?',
+    answer: 'Open Ask Lumi and describe the kind of evening you want. Try “Something cozy under 90 minutes” for a short, gentle film or “More like Arrival” for movies similar to a favorite.',
+  },
   {
     question: 'Can I browse movies without an account?',
     answer: 'Yes. Discover, search, and individual movie pages are public. Create an account to save a watchlist, rate films, and build personalized recommendations.',
@@ -83,16 +105,44 @@ export default async function MovieRecommendationsPage() {
   const picks = await getWeeklyPicks()
 
   return (
-    <div className="mx-auto max-w-7xl px-4 pb-16 pt-10 sm:px-6 sm:pt-16 lg:pb-24">
+    <div data-public-page="" className="mx-auto max-w-7xl px-4 pb-16 pt-10 sm:px-6 sm:pt-16 lg:pb-24">
       <JsonLd data={{
         '@context': 'https://schema.org',
         '@graph': [
+          {
+            '@type': 'CollectionPage',
+            url: absoluteUrl('/movie-recommendations'),
+            name: 'Movie recommendations without spoilers',
+            isPartOf: { '@id': absoluteUrl('/#website') },
+            mainEntity: {
+              '@type': 'ItemList',
+              name: 'Browse movie recommendations',
+              numberOfItems: MOVIE_GUIDES.length,
+              itemListElement: guideGroups.flatMap(group => group.guides).map((guide, index) => ({
+                '@type': 'ListItem',
+                position: index + 1,
+                name: guide.label,
+                url: absoluteUrl(guidePath(guide)),
+              })),
+            },
+          },
           {
             '@type': 'BreadcrumbList',
             itemListElement: [
               { '@type': 'ListItem', position: 1, name: 'NoSpoilers', item: absoluteUrl('/') },
               { '@type': 'ListItem', position: 2, name: 'Movie recommendations', item: absoluteUrl('/movie-recommendations') },
             ],
+          },
+          {
+            '@type': 'ItemList',
+            name: 'What should I watch tonight?',
+            numberOfItems: TONIGHT_PICKS.length,
+            itemListElement: TONIGHT_PICKS.map((movie, index) => ({
+              '@type': 'ListItem',
+              position: index + 1,
+              name: movie.title,
+              url: absoluteUrl(`/movie/${movie.id}`),
+            })),
           },
           ...(picks.length > 0 ? [{
             '@type': 'ItemList',
@@ -101,6 +151,7 @@ export default async function MovieRecommendationsPage() {
             itemListElement: picks.map((movie, index) => ({
               '@type': 'ListItem',
               position: index + 1,
+              name: movie.title,
               url: absoluteUrl(`/movie/${movie.id}`),
             })),
           }] : []),
@@ -110,11 +161,16 @@ export default async function MovieRecommendationsPage() {
         <h1 className="font-display text-5xl text-ns-text sm:text-6xl lg:text-7xl">
           Movie recommendations without spoilers
         </h1>
-        <p className="mt-6 max-w-2xl text-lg leading-relaxed text-ns-muted">
-          What movie should you watch tonight? Start with what you enjoy, how much time you have,
-          and how much you want to know before the opening scene. NoSpoilers helps you compare
-          films without needing to read a full plot summary.
-        </p>
+        <h2 className="mt-6 font-heading text-2xl font-bold text-ns-text">What should I watch tonight?</h2>
+        <ul className="mt-3 space-y-2 text-lg leading-relaxed text-ns-muted">
+          {TONIGHT_PICKS.map(movie => (
+            <li key={movie.id}>
+              <Link className="font-semibold text-ns-text underline decoration-ns-border-strong underline-offset-4 hover:decoration-ns-text" href={`/movie/${movie.id}`} prefetch={false}>
+                {movie.title}
+              </Link>{' '}for {movie.reason}.
+            </li>
+          ))}
+        </ul>
         <Button href="/discover" size="lg" className="mt-8 w-full sm:w-auto">
           Find your next movie
         </Button>
@@ -125,7 +181,7 @@ export default async function MovieRecommendationsPage() {
           Browse movie recommendations
         </h2>
         <p className="mt-3 max-w-2xl text-lg leading-relaxed text-ns-muted">
-          Each list is ranked by audience score and refreshed daily. None of them include a plot summary.
+          Compare titles, release years and audience scores without reading a plot summary. Each guide explains how it ranks its picks.
         </p>
         <div className="mt-8 grid gap-10 lg:grid-cols-2 lg:gap-16">
           {guideGroups.map(group => (
@@ -136,6 +192,7 @@ export default async function MovieRecommendationsPage() {
                   <li key={guide.slug}>
                     <Link
                       href={guidePath(guide)}
+                      prefetch={false}
                       className="group flex min-h-12 items-center justify-between gap-4 py-2 text-base font-semibold text-ns-text transition-colors hover:text-ns-secondary-readable"
                     >
                       {guide.label}
