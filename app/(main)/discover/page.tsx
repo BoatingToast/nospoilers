@@ -11,7 +11,8 @@ import {
 import LumiShelf from '@/components/discover/LumiShelf'
 import FamilyNight from '@/components/discover/FamilyNight'
 import DiscoverSection from '@/components/discover/DiscoverSection'
-import DiscoverFeatured, { type FeaturedFilm } from '@/components/discover/DiscoverFeatured'
+import DiscoverFeatured from '@/components/discover/DiscoverFeatured'
+import { permanentCollection, type GalleryFilm } from '@/components/discover/collection'
 import Button from '@/components/ui/Button'
 import EmptyState from '@/components/ui/EmptyState'
 import { GENRE_NAMES } from '@/services/dna'
@@ -116,30 +117,32 @@ export default async function DiscoverPage() {
     })),
   ].filter(section => section.movies.length >= 4)
 
-  // The lead shelf's top titles move into the featured stage, so they are not
-  // repeated in the rail directly beneath it. Leave at least two films in the shelf.
-  const leadMovies = sections[0]?.movies ?? []
-  const featuredCount = Math.max(0, Math.min(5, leadMovies.length - 2))
-  const featured: FeaturedFilm[] = leadMovies.slice(0, featuredCount).map(movie => ({
-    id: movie.id,
-    title: movie.title,
-    posterPath: movie.poster_path,
-    backdrop: movie.backdrop_path,
-    genres: (movie.genre_ids ?? []).map(id => GENRE_NAMES[id]).filter(Boolean).slice(0, 2),
-    year: formatYear(movie.release_date),
-    rating: movie.vote_average > 0 ? formatRating(movie.vote_average) : null,
+  // Keep every gallery film in the accessible, two-dimensional catalog too.
+  function galleryFilm(movie: TMDbMovie): GalleryFilm {
+    return {
+      id: movie.id,
+      title: movie.title,
+      posterPath: movie.poster_path,
+      backdrop: movie.backdrop_path,
+      genres: (movie.genre_ids ?? []).map(id => GENRE_NAMES[id]).filter(Boolean).slice(0, 2),
+      year: formatYear(movie.release_date),
+      rating: movie.vote_average > 0 ? formatRating(movie.vote_average) : null,
+    }
+  }
+
+  const rooms = sections.map(section => ({
+    title: section.title,
+    films: section.movies.slice(0, 9).map(galleryFilm),
   }))
-  const rails = sections.map((section, index) => (
-    index === 0 ? { ...section, movies: section.movies.slice(featuredCount) } : section
-  ))
+  const rails = sections
 
   return (
     <div data-public-page="" className="min-w-0 bg-[#090909] pb-20">
       <h1 className="sr-only">Discover movies</h1>
-      <DiscoverFeatured films={featured} />
+      <DiscoverFeatured rooms={rooms.length ? rooms : permanentCollection} />
       <div className="mx-auto w-[89%] max-w-[1500px]">
         <div className="mt-5 sm:w-64 xl:hidden"><SearchModal enableShortcut={false} /></div>
-        <nav aria-label="Browse movies" className="flex items-center gap-6 overflow-x-auto whitespace-nowrap py-6 text-sm font-semibold text-ns-muted sm:gap-9">
+        <nav id="catalog" aria-label="Browse movies" className="scroll-mt-20 flex items-center gap-6 overflow-x-auto whitespace-nowrap py-6 text-sm font-semibold text-ns-muted sm:gap-9">
           <Link href="#moods" className="py-2 text-white">By mood</Link>
           {rails.map(section => (
             <Link key={section.title} href={`#rail-${section.title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}
