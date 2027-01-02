@@ -1,7 +1,7 @@
 'use client'
 
 import Link from 'next/link'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 
 const filters = ['Scary imagery', 'Fighting', 'Family distress', 'Over 90 min'] as const
 type Sensitivity = typeof filters[number]
@@ -18,9 +18,13 @@ const films: Pick[] = [
   { id: 263109, title: 'Shaun the Sheep Movie', year: 2015, reason: 'Almost wordless slapstick for a mixed-language group.', review: 'shaun-the-sheep-movie', flags: ['Scary imagery', 'Family distress'] },
 ]
 
-export default function FamilyNight() {
+export function useFamilyFilms() {
   const [avoid, setAvoid] = useState<Sensitivity[]>([])
-  const picks = films.filter(film => !film.flags.some(flag => avoid.includes(flag)))
+  const picks = useMemo(() => films.filter(film => !film.flags.some(flag => avoid.includes(flag))), [avoid])
+  return { avoid, setAvoid, picks }
+}
+
+export default function FamilyNight({ avoid, setAvoid, picks }: ReturnType<typeof useFamilyFilms>) {
   return (
     <section aria-labelledby="family-night" className="border-y border-ns-border py-8">
       <h2 id="family-night" className="font-display text-3xl text-ns-text">Family movie night</h2>

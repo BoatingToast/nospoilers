@@ -8,7 +8,7 @@ import type { TMDbMovie } from '@/types'
 interface DiscoverSectionProps {
   title: string
   description?: string
-  movies: TMDbMovie[]
+  movies: Pick<TMDbMovie, 'id' | 'title' | 'poster_path' | 'backdrop_path' | 'release_date'>[]
   /** A crawlable link to the full list behind this shelf. */
   link?: { href: string; label: string }
 }

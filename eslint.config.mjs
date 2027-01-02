@@ -31,6 +31,7 @@ export default defineConfig([
   globalIgnores([
     '.next/**',
     'out/**',
+    'public/museum/basis_transcoder.js',
     'build/**',
     'dist/**',
     'playwright-report/**',

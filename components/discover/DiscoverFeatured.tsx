@@ -14,17 +14,23 @@ const arrows = [
   ['ArrowRight', 'right', 'Turn right'],
 ] as const
 
-export default function DiscoverFeatured({ rooms }: { rooms: GalleryRoom[] }) {
+export default function DiscoverFeatured({ rooms, onBrowse }: { rooms: GalleryRoom[]; onBrowse: () => void }) {
   const stage = useRef<HTMLElement>(null)
   const mount = useRef<HTMLDivElement>(null)
   const controls = useRef<GalleryControls | null>(null)
   const currentRoom = useRef(0)
+  const latestRooms = useRef(rooms)
   const [roomIndex, setRoomIndex] = useState(0)
   const [selected, select] = useState(0)
   const [view, setView] = useState<'loading' | 'walking' | 'error'>('loading')
   const [sound, setSound] = useState(false)
   const room = rooms[roomIndex] ?? rooms[0]
   const film = room.films[selected] ?? room.films[0]
+
+  useEffect(() => {
+    latestRooms.current = rooms
+    controls.current?.updateRooms(rooms)
+  }, [rooms])
 
   useEffect(() => {
     const host = mount.current
@@ -44,7 +50,10 @@ export default function DiscoverFeatured({ rooms }: { rooms: GalleryRoom[] }) {
           else setView('error')
         }
         try {
-          const api = createGallery(host, rooms, select, recover, software)
+          const api = createGallery(host, latestRooms.current, select, recover, software, index => {
+            currentRoom.current = index
+            setRoomIndex(index)
+          })
           controls.current = api
           if (currentRoom.current) api.changeRoom(currentRoom.current)
           setView('walking')
@@ -60,7 +69,7 @@ export default function DiscoverFeatured({ rooms }: { rooms: GalleryRoom[] }) {
       controls.current?.dispose()
       controls.current = null
     }
-  }, [rooms])
+  }, [])
 
   function changeRoom(index: number) {
     currentRoom.current = index
@@ -76,7 +85,7 @@ export default function DiscoverFeatured({ rooms }: { rooms: GalleryRoom[] }) {
         aria-label="Use the arrow keys to walk and turn. Drag to look around. Select a poster to inspect it." />
       <div className={styles.header}>
         <div>
-          <p className={styles.label}>Film museum</p>
+          <p aria-live="polite" className={styles.label}>Room {String(roomIndex + 1).padStart(2, '0')} / {String(rooms.length).padStart(2, '0')} · {room.films.length} {room.films.length === 1 ? 'film' : 'films'}</p>
           <div className={styles.picker}>
             <select aria-label="Choose gallery" value={roomIndex} disabled={view === 'loading'} onChange={event => changeRoom(Number(event.target.value))}>
               {rooms.map((item, i) => <option key={item.title} value={i}>{item.title}</option>)}
@@ -85,9 +94,6 @@ export default function DiscoverFeatured({ rooms }: { rooms: GalleryRoom[] }) {
           </div>
         </div>
         <div className={styles.tools}>
-          <a href="#catalog" onClick={() => {
-            if (document.fullscreenElement) void document.exitFullscreen()
-          }}>Browse list ↓</a>
           {view === 'walking' && <>
             <button type="button" aria-label="Spatial ambience" aria-pressed={sound}
               onClick={() => setSound(controls.current?.toggleAudio() ?? false)}>
@@ -108,6 +114,22 @@ export default function DiscoverFeatured({ rooms }: { rooms: GalleryRoom[] }) {
           </>}
         </div>
       </div>
+      {view === 'walking' && rooms.length > 1 && (
+        <nav className={styles.destinations} aria-label="Connected rooms">
+          {[-1, 1].map(offset => {
+            const destination = (roomIndex + offset + rooms.length) % rooms.length
+            const name = rooms[destination].title
+            const direction = offset === 1 ? 'Next' : 'Previous'
+            return (
+              <button type="button" key={offset} onClick={() => changeRoom(destination)}
+                aria-label={`${direction} room: ${name}`}>
+                <ChevronIcon direction={offset === 1 ? 'right' : 'left'} size={16} />
+                <span>{direction}<strong>{name}</strong></span>
+              </button>
+            )
+          })}
+        </nav>
+      )}
       {view === 'walking' ? (
         <div className={styles.pad} role="group" aria-label="Walk through gallery">
           {arrows.map(([key, direction, label]) => (
@@ -142,7 +164,8 @@ export default function DiscoverFeatured({ rooms }: { rooms: GalleryRoom[] }) {
         <Link href={`/movie/${film.id}`}>View movie <ArrowRightIcon size={16} /></Link>
       </div>
       <div className={styles.guide}>
-        {view === 'walking' && <span>↑ ↓ Walk · ← → Turn · Drag to look</span>}
+        <button type="button" onClick={onBrowse}>Back to movie rows</button>
+        {view === 'walking' && <span>Walk through the lit doorway to change rooms</span>}
         <Link href="/my-recommendations#tonight">Pick for tonight ↗</Link>
       </div>
     </section>
