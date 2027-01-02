@@ -1,5 +1,6 @@
 'use client'
 
+import LumiTrends from './LumiTrends'
 import Link from 'next/link'
 import PageHeader from '@/components/ui/PageHeader'
 import Button from '@/components/ui/Button'
@@ -28,6 +29,7 @@ export default function CreatorEngine() {
           Explore audience studies
         </Button>
       </nav>
+      <LumiTrends />
       <DataState error={error} loading={loading && !data} retry={reload} />
       {data && (
         <>

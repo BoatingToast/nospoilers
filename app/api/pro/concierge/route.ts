@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
+import { recordRequest } from '@/services/lumi-research'
 import { prisma } from '@/lib/db'
 import { label } from '@/lib/lumi'
 import { hasProAccess } from '@/lib/pro-access'
@@ -119,6 +120,10 @@ export async function POST(request: Request) {
   const safeProgress = Number.isFinite(context.watchProgress)
     ? Math.max(0, Math.min(100, Number(context.watchProgress)))
     : undefined
+  const last = messages.at(-1)
+  if (last?.role === 'user') {
+    await recordRequest(session.user.id, last.content, new Date()).catch(() => console.warn('[lumi] research unavailable'))
+  }
   const memory = await prisma.lumiMemory.findUnique({ where: { userId: session.user.id } }).catch(() => null)
   const contextLine = [
     memory?.preferences.length ? 'Saved movie preferences (current request takes priority): ' + memory.preferences.map(label).join(', ') : null,

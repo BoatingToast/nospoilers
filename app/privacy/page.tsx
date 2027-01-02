@@ -12,6 +12,7 @@ export const metadata = publicPageMetadata({
 
 const SECTIONS: Array<{ title: string; body: React.ReactNode }> = [
   { title: 'Your account', body: 'We store what you give us: your email, username, a hashed password, profile, preferences, ratings, watchlist, reviews, blog drafts and published posts, messages, and similar activity. It runs the features you use and your recommendations. We also study it in aggregate to understand what people enjoy.' },
+  { title: 'Lumi and filmmaker research', body: 'Lumi keeps chat context in this tab. Recommendation feedback updates personal picks. Radar stores the filters you choose and recent matches until you delete the search. Saving tastes or a daily search is separate from optional audience research. If you opt in, we link broad request labels and genres of picks you respond to with your account for up to 90 days. Research records exclude chat text, film titles and movie IDs. Filmmakers see grouped trends supported by at least 20 participants. Open Taste memory in Lumi to inspect your labels or stop sharing and delete your contributions.' },
   { title: 'Usage analytics', body: (
     <>
       <p>To learn which films and features matter, we record:</p>

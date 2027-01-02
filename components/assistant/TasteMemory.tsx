@@ -1,5 +1,6 @@
 'use client'
 
+import { LumiResearch } from './LumiResearch'
 import Link from 'next/link'
 import { useEffect, useState } from 'react'
 import { label, validTaste } from '@/lib/lumi'
@@ -9,6 +10,7 @@ const chip = 'rounded-full border border-ns-border px-3 py-1.5 text-xs font-medi
 export function TasteMemory({ changes }: { changes: string[] }) {
   const [saved, setSaved] = useState<string[]>([])
   const [open, setOpen] = useState(false)
+  const [research, setResearch] = useState(false)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   const [loaded, setLoaded] = useState(false)
@@ -48,13 +50,16 @@ export function TasteMemory({ changes }: { changes: string[] }) {
     <div className="space-y-2 text-xs">
       <div className="flex flex-wrap items-center gap-1.5">
         <button className="min-h-8 font-semibold text-ns-secondary-readable" aria-expanded={open}
-          onClick={() => setOpen(!open)}>Taste memory {saved.length || ''} {open ? '▴' : '▾'}</button>
+          onClick={() => { setResearch(false); setOpen(!open) }}>Taste memory {saved.length || ''} {open ? '▴' : '▾'}</button>
+        {!open && <button className="min-h-8 px-1 text-ns-muted underline underline-offset-4"
+          onClick={() => { setResearch(true); setOpen(true) }}>Research settings</button>}
         {!open && suggestions.map(key => (
           <button className={chip} key={key} disabled={pending || !loaded}
             onClick={() => void update(key, 'save')}>Remember · {label(key)}</button>
         ))}
       </div>
       {open && <div className="max-h-40 space-y-2 overflow-auto rounded-xl bg-ns-surface-2 p-3">
+        {research && <LumiResearch />}
         <p className="text-ns-muted">Saved tastes carry across chats and Discover. Time limits stay in this chat.</p>
         <div className="flex flex-wrap gap-1">
           {saved.map(key => <span className="flex items-center rounded-xl bg-ns-surface pl-2" key={key}>
@@ -68,6 +73,7 @@ export function TasteMemory({ changes }: { changes: string[] }) {
             onClick={() => void update(key, 'save')}>Remember · {label(key)}</button>)}
         </div>
         <p>Tell me “I love sci-fi” or “less horror” to add a preference.</p>
+        {!research && <LumiResearch />}
         <Link className="underline" href="/pro/taste-lab">Review Taste Lab</Link>
       </div>}
       {error && <p role="alert">{error}</p>}

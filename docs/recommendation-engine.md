@@ -128,3 +128,25 @@ Limits of this test:
 - MovieLens data is licensed for research and non-commercial use. It is not in
   this repository and does not ship with the product. The rounded weights above
   were informed by it.
+
+
+## Lumi and daily Radar
+
+Lumi retrieves candidates from the film graph, evidence neighbors, active saved recommendations,
+genre listings and trending movies. Round-robin selection gives each source a chance before
+hydrating up to 24 candidates. Watchlist searches instead rank the full eligible queue and
+enrich the best 12. Both passes use the same shared member scorer, plus Taste Lab evidence,
+current constraints and saved Lumi preferences. A missing runtime fails the final runtime
+check. The shortlist uses the same diversity pass as the saved shelf.
+
+The shared scorer bounds saved preference adjustments at ±0.85. A new More like this or
+Less like this vote supplies genre evidence and a TMDb connection anchor. A personal
+rating still takes priority. Filmmaker reporting has its own opt-in and is never a source
+of an individual's ranking. These are changes to the ranking pipeline, not a new benchmark
+result. The historical replay metrics above describe their original configurations.
+
+Members may save up to three structured searches. The authenticated Vercel job
+`/api/cron/lumi-radar` runs at 09:00 UTC with `CRON_SECRET`. Discover also supports
+a manual check when due. Results and in-app alerts commit atomically, with a maximum
+of three new matches per rule per run and a rolling 350-film history. Pausing keeps
+the rule. Deleting removes it. Recommendation alerts follow notification preferences.

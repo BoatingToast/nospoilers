@@ -40,6 +40,7 @@ async function buildRecommendations(userId: string): Promise<number> {
         userId,
         tmdbId:      movie.id,
         title:       movie.title,
+        genreIds:    movie.genreIds,
         posterPath:  movie.posterPath,
         releaseDate: movie.releaseDate,
         matchScore:  score,
@@ -47,6 +48,7 @@ async function buildRecommendations(userId: string): Promise<number> {
       },
       update: {
         title:       movie.title,
+        genreIds:    movie.genreIds,
         posterPath:  movie.posterPath,
         releaseDate: movie.releaseDate,
         matchScore:  score,
@@ -73,7 +75,11 @@ export async function getRecommendations(
   page = 1,
   limit = 10
 ): Promise<{ items: import('@/types').RecommendationItem[]; hasMore: boolean; total: number }> {
-  const where = { userId }
+  // Keep feedback rows as evidence, but never surface a passed film again.
+  const where = {
+    userId, matchScore: { gt: 0 },
+    NOT: { feedback: { is: { feedback: { in: ['dismissed', 'not_interested', 'watched'] } } } },
+  }
   const readPage = () => prisma.recommendation.findMany({
     where,
     orderBy: [{ matchScore: 'desc' }, { id: 'desc' }],

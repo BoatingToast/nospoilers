@@ -87,8 +87,98 @@ export function refine(previous: Brief, text: string): Brief {
 
 export function describe(brief: Brief) {
   return [
-
     brief.limit && 'Under ' + brief.limit + ' min',
     ...brief.tastes.map(label),
   ].filter(Boolean).join(' · ')
+}
+
+export function cleanBrief(value: unknown): Brief {
+  const raw = (value && typeof value === 'object' ? value : {}) as Partial<Brief>
+  const { limit, count } = raw
+  return {
+    tastes: Array.isArray(raw.tastes) ? mergeTastes([], raw.tastes.slice(0, 60)) : [],
+    limit: typeof limit === 'number' && Number.isInteger(limit) && limit > 0 && limit <= 1441 ? limit : undefined,
+    count: count === 1 || count === 2 || count === 3 ? count : undefined,
+    watchlist: raw.watchlist === true ? true : raw.watchlist === false ? false : undefined,
+  }
+}
+
+/** Hard constraints apply to this search. Saved tastes are soft and reversible. */
+export function fitsBrief(brief: Brief, genres: number[], runtime: number | null) {
+  if (brief.limit && (!runtime || runtime >= brief.limit)) return false
+  let requested = false
+  let matches = false
+  for (const key of brief.tastes) {
+    const genre = tastes[key.replace(/^-/, '') as keyof typeof tastes]
+    if (typeof genre !== 'number') continue
+    if (key.startsWith('-')) {
+      if (genres.includes(genre)) return false
+    } else {
+      requested = true
+      if (genres.includes(genre)) matches = true
+    }
+  }
+  return !requested || matches
+}
+
+// Round robin before applying the metadata request budget, so large sources
+// cannot exhaust the shortlist and crowd out personal or lesser-known titles.
+export function mixCandidates(pools: number[][], blocked: Set<number>, limit: number) {
+  const result = new Set<number>()
+  for (let i = 0; result.size < limit && pools.some(pool => i < pool.length); i++) {
+    for (const pool of pools) {
+      const id = pool[i]
+      if (id && !blocked.has(id)) result.add(id)
+      if (result.size === limit) break
+    }
+  }
+  return [...result]
+}
+
+export function radarLabel(brief: Brief) {
+  return [brief.watchlist ? 'Watchlist' : 'Discover', describe(brief)].filter(Boolean).join(' · ')
+}
+
+export function freshMatches<T extends { id: number }>(previous: number[], films: T[]) {
+  const seen = new Set(previous)
+  const fresh: T[] = []
+  for (const film of films) {
+    if (seen.has(film.id)) continue
+    fresh.push(film)
+    seen.add(film.id)
+    if (fresh.length === 3) break
+  }
+  return { fresh, seen: [...seen].slice(-350) }
+}
+
+export function genreKeys() {
+  return Object.keys(tastes).filter(key => typeof tastes[key as keyof typeof tastes] === 'number')
+}
+
+/** Capture only this turn, never inferred memory, model output or prior turns. */
+export function researchKeys(text: string) {
+  if (!text || /^(?:find a movie:|rate |save |add |mark |remove |set |search for|show my|my stats|my ratings)/i.test(text)) return []
+  if (/\b(mark |create |collection|search for|more like |similar to |add |save |movie named|movie called|notifications|ratings|taste memory)\b/i.test(text)) return []
+  const brief = refine({ tastes: [] }, text)
+  const keys = new Set<string>()
+  const genres = brief.tastes.filter(key => genreKeys().includes(key))
+  for (const genre of genres) keys.add('want:' + genre)
+  if (brief.limit && brief.limit <= 121) {
+    keys.add(brief.limit <= 91 ? 'under-90' : 'under-120')
+    for (const genre of genres) keys.add('short:' + genre)
+  }
+  if (brief.watchlist) keys.add('queue')
+  if (/\b(?:standalone|original story|original screenplay|no sequels?|no remakes?|not a franchise)\b/i.test(text)) keys.add('original')
+  if (/\b(?:practical effects|practical stunts|shot on film)\b/i.test(text)) keys.add('practical')
+  if (/\b(?:subtitles? (?:are )?(?:fine|ok|okay|welcome)|open to subtitles|foreign[- ]language)\b/i.test(text)) keys.add('subtitles')
+  if (/\b(?:no subtitles|dubbed only|without subtitles)\b/i.test(text)) keys.add('audio')
+  if (/\b(?:for the whole family|with (?:my |the )?kids|family night|family[- ]friendly)\b/i.test(text)) keys.add('family-night')
+  if (/\b(?:date night|with my partner|with my spouse)\b/i.test(text)) keys.add('date-night')
+  if (brief.count === 2) keys.add('pair')
+  for (const [taste, key] of Object.entries({
+    'fast pacing': 'faster', '-horror': 'avoid-horror', '-intensity': 'avoid-intensity',
+    'big worlds': 'big-worlds', 'character focus': 'character-focus',
+  })) if (brief.tastes.includes(taste)) keys.add(key)
+  if (/\b(lighter|lighthearted|too serious|gentle|cozy)\b/i.test(text)) keys.add('lighter')
+  return [...keys]
 }
