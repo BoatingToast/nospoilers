@@ -1,7 +1,8 @@
 'use client'
 
 import dynamic from 'next/dynamic'
-import { FormEvent, useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { LumiConversation } from '@/components/assistant/Lumi'
 import Badge from '@/components/ui/Badge'
 import Button from '@/components/ui/Button'
 import Input from '@/components/ui/Input'
@@ -27,14 +28,6 @@ const ProCharacterScene = dynamic(() => import('@/components/pro/ProCharacterSce
 })
 
 type ConsoleMode = 'forge' | 'lumi' | 'shield'
-type ConnectionMode = 'preview' | 'connecting' | 'live'
-
-interface ChatMessage {
-  id: string
-  role: 'assistant' | 'user'
-  content: string
-}
-
 // Character colors are the viewer's saved data and feed WebGL, so they stay as hex.
 const DEFAULT_CHARACTER: CharacterConfig = {
   skin: '#b76e52',
@@ -88,40 +81,12 @@ const ENERGIES: Array<{ value: CharacterEnergy; label: string }> = [
   { value: 'orbit', label: 'Orbit' },
 ]
 
-const QUICK_PROMPTS = [
-  'Pick the energy for my movie tonight',
-  'Build a spoiler-free double feature',
-  'What does my Movie DNA say about me?',
-]
-
-const INITIAL_MESSAGES: ChatMessage[] = [
-  {
-    id: 'welcome',
-    role: 'assistant',
-    content: 'I’m Lumi. Give me your time, mood, and who’s watching—I’ll make one confident call without touching the plot.',
-  },
-]
-
 function optionLabel<T extends string>(items: Array<{ value: T; label: string }>, value: T) {
   return items.find(item => item.value === value)?.label ?? value
 }
 
 function randomItem<T>(items: T[]): T {
   return items[Math.floor(Math.random() * items.length)]
-}
-
-function localLumiReply(prompt: string, avatarName: string): string {
-  const normalized = prompt.toLowerCase()
-  if (normalized.includes('double')) {
-    return 'Build the night as an arc: start with something propulsive under two hours, then land on a warmer, more reflective film. I’ll keep both picks inside your saved queue and explain the pairing through pace, craft, and mood only.'
-  }
-  if (normalized.includes('dna') || normalized.includes('taste')) {
-    return `${avatarName} reads as a high-curiosity viewer: strong appetite for atmosphere, clean momentum, and bold visual choices. Rate three recent watches and I can separate a real pattern from a passing mood.`
-  }
-  if (normalized.includes('pick') || normalized.includes('tonight') || normalized.includes('energy')) {
-    return 'Tonight’s energy: magnetic, not exhausting. Aim for roughly two hours, medium intensity, and a strong visual identity. Tell me who is watching and I’ll narrow that to one decisive, spoiler-free pick.'
-  }
-  return 'I can turn that into a spoiler-safe decision using mood, runtime, company, craft signals, and your own ratings. Add one constraint and I’ll make the call instead of handing you another endless list.'
 }
 
 function ColorRow({
@@ -198,16 +163,10 @@ export default function ProCommandCenter({ mode, userId }: { mode: ConsoleMode; 
   const [config, setConfig] = useState<CharacterConfig>(DEFAULT_CHARACTER)
   const [avatarName, setAvatarName] = useState('NOVA-07')
   const [saveLabel, setSaveLabel] = useState('Save identity')
-  const [messages, setMessages] = useState<ChatMessage[]>(INITIAL_MESSAGES)
-  const [chatInput, setChatInput] = useState('')
-  const [sending, setSending] = useState(false)
-  const [connection, setConnection] = useState<ConnectionMode>('preview')
   const [progress, setProgress] = useState(28)
   const [sessionLoaded, setSessionLoaded] = useState(false)
   const [scenePaused, setScenePaused] = useState(false)
   const shellRef = useRef<HTMLDivElement>(null)
-  const chatEndRef = useRef<HTMLDivElement>(null)
-  const messageIdRef = useRef(1)
   const sessionKey = `nospoilers-pro-session-${userId}`
 
   useEffect(() => {
@@ -224,13 +183,8 @@ export default function ProCommandCenter({ mode, userId }: { mode: ConsoleMode; 
 
   useEffect(() => {
     try {
-      const saved = JSON.parse(window.sessionStorage.getItem(sessionKey) ?? '{}') as { messages?: ChatMessage[]; progress?: number; connection?: ConnectionMode }
-      if (Array.isArray(saved.messages) && saved.messages.length && saved.messages.every(message => message && typeof message.id === 'string' && typeof message.content === 'string' && (message.role === 'user' || message.role === 'assistant'))) {
-        setMessages(saved.messages)
-        messageIdRef.current = saved.messages.length + 1
-      }
+      const saved = JSON.parse(window.sessionStorage.getItem(sessionKey) ?? '{}') as { progress?: number }
       if (typeof saved.progress === 'number' && saved.progress >= 0 && saved.progress <= 100) setProgress(saved.progress)
-      if (saved.connection === 'live' || saved.connection === 'preview') setConnection(saved.connection)
     } catch {
       // Storage is optional; the tools also work in private browsing.
     }
@@ -240,15 +194,11 @@ export default function ProCommandCenter({ mode, userId }: { mode: ConsoleMode; 
   useEffect(() => {
     if (!sessionLoaded) return
     try {
-      window.sessionStorage.setItem(sessionKey, JSON.stringify({ messages, progress, connection }))
+      window.sessionStorage.setItem(sessionKey, JSON.stringify({ progress }))
     } catch {
       // Keep the current conversation usable when storage is unavailable.
     }
-  }, [messages, progress, connection, sessionLoaded, sessionKey])
-
-  useEffect(() => {
-    if (messages.length > 1 || sending) chatEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
-  }, [messages, sending])
+  }, [progress, sessionLoaded, sessionKey])
 
   const activeLayers = useMemo(() => {
     return [
@@ -287,70 +237,6 @@ export default function ProCommandCenter({ mode, userId }: { mode: ConsoleMode; 
     if (!shellRef.current) return
     if (document.fullscreenElement) await document.exitFullscreen()
     else await shellRef.current.requestFullscreen()
-  }
-
-  async function sendMessage(prompt: string) {
-    const trimmed = prompt.trim()
-    if (!trimmed || sending) return
-
-    const userMessage: ChatMessage = { id: `user-${messageIdRef.current++}`, role: 'user', content: trimmed }
-    const nextMessages = [...messages, userMessage]
-    setMessages(nextMessages)
-    setChatInput('')
-    setSending(true)
-    setConnection('connecting')
-
-    try {
-      const response = await fetch('/api/pro/concierge', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          messages: nextMessages.map(({ role, content }) => ({ role, content })),
-          context: {
-            avatarName,
-            silhouette: optionLabel(SILHOUETTES, config.silhouette),
-            energy: optionLabel(ENERGIES, config.energy),
-            watchProgress: progress,
-          },
-        }),
-      })
-      const payload = await response.json() as { message?: string; code?: string }
-
-      if (!response.ok) {
-        if (payload.code === 'AI_NOT_CONFIGURED') {
-          await new Promise(resolve => window.setTimeout(resolve, 520))
-          setConnection('preview')
-          setMessages(current => [...current, {
-            id: `assistant-${messageIdRef.current++}`,
-            role: 'assistant',
-            content: localLumiReply(trimmed, avatarName),
-          }])
-          return
-        }
-        throw new Error(payload.message ?? 'Lumi could not answer')
-      }
-
-      setConnection('live')
-      setMessages(current => [...current, {
-        id: `assistant-${messageIdRef.current++}`,
-        role: 'assistant',
-        content: payload.message ?? 'I’m ready for the next constraint.',
-      }])
-    } catch {
-      setConnection('preview')
-      setMessages(current => [...current, {
-        id: `assistant-${messageIdRef.current++}`,
-        role: 'assistant',
-        content: `${localLumiReply(trimmed, avatarName)} (Preview response—live AI is currently unavailable.)`,
-      }])
-    } finally {
-      setSending(false)
-    }
-  }
-
-  function onChatSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    void sendMessage(chatInput)
   }
 
   const fullscreenButton = (
@@ -428,67 +314,24 @@ export default function ProCommandCenter({ mode, userId }: { mode: ConsoleMode; 
                 <p className="mt-0.5 text-sm text-ns-muted">Taste-aware. Decisive. Plot-blind by design.</p>
               </div>
               <div className="flex items-center gap-1">
-                <Badge variant={connection === 'live' ? 'success' : connection === 'connecting' ? 'warning' : 'muted'} size="md">
-                  {connection === 'live' ? 'Live AI' : connection === 'connecting' ? 'Connecting' : 'Preview brain'}
-                </Badge>
                 {fullscreenButton}
               </div>
             </div>
 
-            <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-6 sm:px-8" aria-live="polite">
-              {messages.map(message => (
-                <div key={message.id} className={`flex animate-fade-up ${message.role === 'user' ? 'justify-end' : 'justify-start'}`}>
-                  <div className={`max-w-[85%] whitespace-pre-wrap break-words text-base leading-relaxed text-ns-text sm:max-w-[75%] ${message.role === 'user' ? 'rounded-2xl rounded-br-md bg-ns-surface-3 px-4 py-3' : ''}`}>
-                    {message.content}
-                  </div>
-                </div>
-              ))}
-              {sending && (
-                <div className="flex w-fit animate-fade-up items-center gap-1.5 rounded-2xl bg-ns-surface-2 px-4 py-4" role="status" aria-label="Lumi is thinking">
-                  {[0, 1, 2].map(index => <span key={index} className="h-1.5 w-1.5 animate-pulse rounded-full bg-ns-muted" style={{ animationDelay: `${index * 140}ms` }} />)}
-                </div>
-              )}
-              <div ref={chatEndRef} />
-            </div>
-
-            <div className="border-t border-ns-border p-4 sm:px-8 sm:py-5">
-              <div className="-mx-4 mb-3 flex gap-2 overflow-x-auto px-4 pb-1 scrollbar-hide sm:mx-0 sm:px-0">
-                {QUICK_PROMPTS.map(prompt => (
-                  <button key={prompt} type="button" onClick={() => void sendMessage(prompt)} disabled={sending} className="min-h-11 flex-shrink-0 rounded-full bg-ns-surface-2 px-4 text-sm font-medium text-ns-muted transition-colors hover:bg-ns-surface-3 hover:text-ns-text disabled:cursor-not-allowed disabled:opacity-50">
-                    {prompt}
-                  </button>
-                ))}
-              </div>
-              <form onSubmit={onChatSubmit} className="flex items-end gap-2 rounded-2xl border border-ns-border-strong bg-ns-bg p-2 transition-colors focus-within:border-ns-text">
-                <label className="sr-only" htmlFor="lumi-message">Message Lumi</label>
-                <textarea
-                  id="lumi-message"
-                  value={chatInput}
-                  onChange={event => setChatInput(event.target.value.slice(0, 900))}
-                  onKeyDown={event => {
-                    if (event.key === 'Enter' && !event.shiftKey) {
-                      event.preventDefault()
-                      void sendMessage(chatInput)
-                    }
-                  }}
-                  rows={2}
-                  placeholder="Ask for one great decision…"
-                  className="min-h-11 min-w-0 flex-1 resize-none bg-transparent px-3 py-2 text-base leading-6 text-ns-text outline-none placeholder:text-ns-subtle"
-                />
-                <button type="submit" disabled={!chatInput.trim() || sending} className="grid h-11 w-11 flex-shrink-0 place-items-center rounded-full bg-ns-secondary text-ns-secondary-foreground transition-colors hover:bg-ns-secondary-hover disabled:cursor-not-allowed disabled:bg-ns-surface-3 disabled:text-ns-muted" aria-label="Send message">
-                  <ArrowRightIcon size={18} className="-rotate-90" />
-                </button>
-              </form>
-              <p className="mt-2 text-center text-xs leading-5 text-ns-muted">Lumi may use preview replies when live AI is unavailable. Your conversation stays spoiler-free.</p>
-            </div>
+            <LumiConversation
+              avatarName={avatarName}
+              silhouette={optionLabel(SILHOUETTES, config.silhouette)}
+              energy={optionLabel(ENERGIES, config.energy)}
+              watchProgress={progress}
+            />
           </div>
 
           <aside className="hidden border-l border-ns-border p-8 lg:block">
             <h3 className="font-heading text-lg font-bold text-ns-text">What Lumi works from</h3>
             <dl className="mt-4 divide-y divide-ns-border">
               <div className="py-4">
-                <dt className="text-sm text-ns-muted">Context read</dt>
-                <dd className="mt-1 font-semibold text-ns-text">Movie DNA + Passport</dd>
+                <dt className="text-sm text-ns-muted">Conversation context</dt>
+                <dd className="mt-1 font-semibold text-ns-text">Your chat, identity and spoiler settings</dd>
               </div>
               <div className="py-4">
                 <dt className="text-sm text-ns-muted">Plot details</dt>

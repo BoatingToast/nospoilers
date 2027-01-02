@@ -3,6 +3,7 @@ import CredentialsProvider from 'next-auth/providers/credentials'
 import bcrypt from 'bcryptjs'
 import { prisma } from './db'
 import { consumeRateLimit } from './rate-limit'
+import { hasProAccess } from './pro-access'
 import { hasAdminAccess } from './admin-access'
 import { AUTH_SECRET } from './auth-secret'
 import { getClientIdentifier } from './rate-limit-key'
@@ -89,6 +90,7 @@ export const authOptions: NextAuthOptions = {
         session.user.id                  = token.id
         session.user.onboardingCompleted  = token.onboardingCompleted ?? false
         session.user.image               = token.image ?? null
+        session.user.hasProAccess = hasProAccess(session.user.email)
         session.user.isAdmin              = token.isAdmin === true
       }
       return session

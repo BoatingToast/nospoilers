@@ -1,5 +1,6 @@
 import type { Metadata } from 'next'
 import { Bricolage_Grotesque, Plus_Jakarta_Sans } from 'next/font/google'
+import Lumi from '@/components/assistant/Lumi'
 import SessionProvider from '@/components/providers/SessionProvider'
 import AchievementNotificationProvider from '@/components/achievements/AchievementNotificationProvider'
 import ProLaunchBanner from '@/components/pro/ProLaunchBanner'
@@ -65,7 +66,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body className="font-body bg-ns-bg text-ns-text antialiased">
         <SessionProvider>
           <ProLaunchBanner />
-          <div className="pt-8">{children}</div>
+          <Lumi><div className="pt-8">{children}</div></Lumi>
           <AchievementNotificationProvider />
         </SessionProvider>
         <UsageTracker />
